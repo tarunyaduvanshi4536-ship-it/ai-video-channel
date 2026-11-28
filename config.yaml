@@ -4,7 +4,8 @@ channel:
   shorts_per_topic: 3
 
 llm:
-  model: gemini-2.5-flash # change if Google retires this name
+  model: gemini-3.8-flash # change if Google retires this name
+  fallbacks: [gemini-3.5-flash-lite]   # tried in order if the main model fails
 
 content_mix:              # must add up to 1.0
   whatif: 0.4             # science "what happens if..." questions
@@ -35,3 +36,4 @@ upload:
 timeouts:
   gpu_minutes: 120
   cpu_minutes: 120
+
