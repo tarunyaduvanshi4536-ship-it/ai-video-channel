@@ -1,3 +1,4 @@
+
 import json, random, time
 
 
@@ -22,7 +23,7 @@ class LLM:
     def ask_json(self, prompt):
         last = None
         for name in self.models:
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     out = self.client.models.generate_content(
                         model=name, contents=prompt,
@@ -33,7 +34,7 @@ class LLM:
                     print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
                     if "404" in str(e):
                         break  # model gone, go to the next one
-                    time.sleep(10 * (attempt + 1))
+                    time.sleep(15 * (attempt + 1))
         raise last
 
 
@@ -85,4 +86,3 @@ def write_script(cfg, topic, model):
         shorts = [list(range(k * step, min(k * step + 6, n))) for k in range(per)]
     s["shorts"] = shorts[: ch["shorts_per_topic"]]
     return s
-
