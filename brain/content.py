@@ -119,3 +119,4 @@ def write_script(cfg, topic, model):
         shorts = [list(range(k * step, min(k * step + 6, n))) for k in range(per)]
     s["shorts"] = shorts[: ch["shorts_per_topic"]]
     return s
+
