@@ -125,7 +125,10 @@ def main():
 
     pipe = StableDiffusionXLPipeline.from_pretrained(
         cfg["model"], torch_dtype=torch.float16, variant="fp16").to("cuda")
-    pipe.enable_vae_tiling()
+    try:
+        pipe.vae.enable_tiling()      # new diffusers: tiling lives on the VAE
+    except Exception as e:
+        print("vae tiling not enabled:", e, flush=True)
     negative = "blurry, low quality, deformed, extra fingers, text, watermark, logo, real person, celebrity"
 
     for i, sc in enumerate(scenes):
