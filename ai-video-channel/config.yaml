@@ -1,0 +1,37 @@
+channel:
+  language: hi            # hi = Hindi, en = English
+  long_minutes: 6
+  shorts_per_topic: 3
+
+llm:
+  model: gemini-2.5-flash # change if Google retires this name
+
+content_mix:              # must add up to 1.0
+  whatif: 0.4             # science "what happens if..." questions
+  explainer: 0.3          # knowledge topics (Taj Mahal etc.)
+  story: 0.3              # original AI-written stories
+
+voices:                   # Edge-TTS voices (free, run on CPU)
+  narrator: {voice: hi-IN-MadhurNeural, rate: "-5%", pitch: "-4Hz"}
+  male:     {voice: hi-IN-MadhurNeural, rate: "+5%", pitch: "+6Hz"}
+  female:   {voice: hi-IN-SwaraNeural,  rate: "+0%", pitch: "+0Hz"}
+
+video:
+  long_size: [1920, 1080]
+  short_size: [1080, 1920]
+  fps: 24
+  pad_seconds: 0.3
+
+images:                   # made on the Kaggle GPU worker
+  model: stabilityai/stable-diffusion-xl-base-1.0
+  style: "cinematic, dramatic lighting, volumetric light, film grain, ultra detailed, 35mm photo, no text"
+  steps: 28
+  width: 1344
+  height: 768
+
+upload:
+  privacy: private        # you flip to public yourself
+
+timeouts:
+  gpu_minutes: 120
+  cpu_minutes: 120
