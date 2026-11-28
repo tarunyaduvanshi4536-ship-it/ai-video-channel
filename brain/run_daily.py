@@ -1,3 +1,4 @@
+
 """The brain. Runs on GitHub Actions once a day.
 plan -> Drive job folder -> Kaggle GPU worker (images) -> Kaggle CPU worker (voice, subtitles, video)
 -> download from Drive -> upload to YouTube (private) -> save state.
@@ -57,7 +58,10 @@ def main():
     root_id = os.environ["DRIVE_ROOT_ID"]
     drive_token = os.environ["DRIVE_TOKEN_JSON"]
 
-    model = LLM(os.environ["GEMINI_API_KEY"], [cfg["llm"]["model"], *cfg["llm"].get("fallbacks", [])])
+    model = LLM(os.environ["GEMINI_API_KEY"],
+                [cfg["llm"]["model"], *cfg["llm"].get("fallbacks", [])],
+                os.environ.get("OPENROUTER_API_KEY") or None,
+                cfg["llm"].get("openrouter_models", []))
     drive = Drive(drive_token, root_id)
 
     # 1. Plan
