@@ -11,9 +11,30 @@ KINDS = {
 }
 
 
+class LLM:
+    """Gemini via the google-genai SDK, with fallback models so one retired name cannot stop the run."""
+
+    def __init__(self, api_key, models):
+        from google import genai
+        self.client = genai.Client(api_key=api_key)
+        self.models = models
+
+    def ask_json(self, prompt):
+        last = None
+        for name in self.models:
+            try:
+                out = self.client.models.generate_content(
+                    model=name, contents=prompt,
+                    config={"response_mime_type": "application/json"})
+                return json.loads(out.text)
+            except Exception as e:  # 404 retired model, 429 quota, bad JSON, etc.
+                last = e
+                print(f"[llm] {name} failed: {e}", flush=True)
+        raise last
+
+
 def _ask_json(model, prompt):
-    out = model.generate_content(prompt, generation_config={"response_mime_type": "application/json"})
-    return json.loads(out.text)
+    return model.ask_json(prompt)
 
 
 def pick_topic(cfg, state, model):
@@ -60,3 +81,4 @@ def write_script(cfg, topic, model):
         shorts = [list(range(k * step, min(k * step + 6, n))) for k in range(per)]
     s["shorts"] = shorts[: ch["shorts_per_topic"]]
     return s
+
