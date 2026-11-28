@@ -28,7 +28,11 @@ def push_worker(name, header, username):
     meta_p.write_text(json.dumps(meta, indent=2))
     code_p = dst / meta["code_file"]
     code_p.write_text(header + "\n" + code_p.read_text(encoding="utf-8"), encoding="utf-8")
-    subprocess.run(["kaggle", "kernels", "push", "-p", str(dst)], check=True)
+    r = subprocess.run(["kaggle", "kernels", "push", "-p", str(dst)], capture_output=True, text=True)
+    print("[kaggle push] stdout:", r.stdout, flush=True)
+    print("[kaggle push] stderr:", r.stderr, flush=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"kaggle push failed (code {r.returncode}): {(r.stderr or r.stdout).strip()}")
     return meta["id"]
 
 
