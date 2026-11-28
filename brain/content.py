@@ -11,29 +11,62 @@ KINDS = {
 }
 
 
-class LLM:
-    """Gemini via the google-genai SDK, with fallback models so one retired name cannot stop the run."""
+def _extract_json(text):
+    """Models without a JSON mode may wrap the answer in ```json fences or add chatter."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text
+        text = text.rsplit("```", 1)[0]
+    a, b = text.find("{"), text.rfind("}")
+    if a == -1 or b == -1:
+        raise ValueError("no JSON object in model reply")
+    return json.loads(text[a:b + 1])
 
-    def __init__(self, api_key, models):
+
+class LLM:
+    """Gemini first (google-genai), then OpenRouter models, so one busy or out-of-quota provider cannot stop the run."""
+
+    def __init__(self, api_key, models, openrouter_key=None, openrouter_models=None):
         from google import genai
         self.client = genai.Client(api_key=api_key)
         self.models = models
+        self.or_key = openrouter_key
+        self.or_models = openrouter_models or []
+
+    def _gemini(self, name, prompt):
+        out = self.client.models.generate_content(
+            model=name, contents=prompt,
+            config={"response_mime_type": "application/json"})
+        return json.loads(out.text)
+
+    def _openrouter(self, name, prompt):
+        import requests
+        r = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.or_key}"},
+            json={"model": name, "max_tokens": 16000,
+                  "messages": [{"role": "user",
+                                "content": prompt + "\n\nReply with ONE valid JSON object only. No markdown, no commentary."}]},
+            timeout=300)
+        r.raise_for_status()
+        return _extract_json(r.json()["choices"][0]["message"]["content"])
 
     def ask_json(self, prompt):
         last = None
-        for name in self.models:
-            for attempt in range(5):
+        tries = [("gemini", m) for m in self.models]
+        if self.or_key:
+            tries += [("openrouter", m) for m in self.or_models]
+        for kind, name in tries:
+            fn = self._gemini if kind == "gemini" else self._openrouter
+            for attempt in range(5 if kind == "gemini" else 3):
                 try:
-                    out = self.client.models.generate_content(
-                        model=name, contents=prompt,
-                        config={"response_mime_type": "application/json"})
-                    return json.loads(out.text)
-                except Exception as e:  # 404 retired model, 429/503 busy, bad JSON, etc.
+                    return fn(name, prompt)
+                except Exception as e:  # 404 gone, 429 quota, 503 busy, bad JSON, etc.
                     last = e
                     print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
                     msg = str(e)
                     if "404" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                        break  # model gone or daily quota used up: retrying is pointless, try the next model
+                        break  # model gone or quota used up: retrying is pointless, try the next one
                     time.sleep(15 * (attempt + 1))
         raise last
 
