@@ -5,3 +5,4 @@ google-auth-oauthlib
 pyyaml
 kaggle>=1.8.0
 six
+requests
