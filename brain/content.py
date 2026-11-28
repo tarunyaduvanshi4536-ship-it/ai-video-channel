@@ -1,4 +1,4 @@
-import json, random
+import json, random, time
 
 
 KINDS = {
@@ -22,14 +22,18 @@ class LLM:
     def ask_json(self, prompt):
         last = None
         for name in self.models:
-            try:
-                out = self.client.models.generate_content(
-                    model=name, contents=prompt,
-                    config={"response_mime_type": "application/json"})
-                return json.loads(out.text)
-            except Exception as e:  # 404 retired model, 429 quota, bad JSON, etc.
-                last = e
-                print(f"[llm] {name} failed: {e}", flush=True)
+            for attempt in range(3):
+                try:
+                    out = self.client.models.generate_content(
+                        model=name, contents=prompt,
+                        config={"response_mime_type": "application/json"})
+                    return json.loads(out.text)
+                except Exception as e:  # 404 retired model, 429/503 busy, bad JSON, etc.
+                    last = e
+                    print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
+                    if "404" in str(e):
+                        break  # model gone, go to the next one
+                    time.sleep(10 * (attempt + 1))
         raise last
 
 
