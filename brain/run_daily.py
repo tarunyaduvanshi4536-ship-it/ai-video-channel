@@ -37,12 +37,22 @@ def push_worker(name, header, username):
     return meta["id"]
 
 
-def wait_kernel(slug, timeout_min):
+def wait_kernel(slug, timeout_min, progress=None):
+    """Poll Kaggle until the kernel ends. `progress()` returns (text, stage) read from Drive, so the log shows real progress."""
     end = time.time() + timeout_min * 60
     time.sleep(40)
     while time.time() < end:
-        out = subprocess.run(["kaggle", "kernels", "status", slug], capture_output=True, text=True).stdout.lower()
-        log(out.strip())
+        r = subprocess.run(["kaggle", "kernels", "status", slug], capture_output=True, text=True)
+        out = (r.stdout + " " + r.stderr).lower()
+        log("kaggle:", (r.stdout + " " + r.stderr).strip())
+        if progress:
+            try:
+                text, stage = progress()
+                log("progress:", text)
+                if stage == "error":
+                    return False
+            except Exception as e:
+                log("progress check failed:", e)
         if "complete" in out:
             return True
         if "error" in out or "cancel" in out:
@@ -87,14 +97,24 @@ def main():
 
     # 2. GPU worker: images only. It stops itself when done.
     gpu = push_worker("gpu_worker", header, username)
-    ok = wait_kernel(gpu, cfg["timeouts"]["gpu_minutes"])
+    def gpu_progress():
+        st = drive.read_json(job_dir, "status.json") or {}
+        img = drive.find("images", job_dir)
+        n = len(drive.children(img)) if img else 0
+        return f"stage={st.get('stage')} images={n}/{len(script['scenes'])} {st.get('msg', '')}", st.get("stage")
+
+    ok = wait_kernel(gpu, cfg["timeouts"]["gpu_minutes"], gpu_progress)
     stage = (drive.read_json(job_dir, "status.json") or {}).get("stage")
     if not ok or stage != "images_done":
         raise RuntimeError(f"GPU worker failed (stage={stage}). Open the notebook on Kaggle for its log.")
 
     # 3. CPU worker: voices, subtitles, assembly
     cpu = push_worker("cpu_worker", header, username)
-    ok = wait_kernel(cpu, cfg["timeouts"]["cpu_minutes"])
+    def cpu_progress():
+        st = drive.read_json(job_dir, "status.json") or {}
+        return f"stage={st.get('stage')} {st.get('msg', '')}", st.get("stage")
+
+    ok = wait_kernel(cpu, cfg["timeouts"]["cpu_minutes"], cpu_progress)
     stage = (drive.read_json(job_dir, "status.json") or {}).get("stage")
     if not ok or stage != "video_done":
         raise RuntimeError(f"CPU worker failed (stage={stage}). Open the notebook on Kaggle for its log.")
