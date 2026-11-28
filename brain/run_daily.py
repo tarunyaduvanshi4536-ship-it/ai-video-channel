@@ -4,10 +4,10 @@ plan -> Drive job folder -> Kaggle GPU worker (images) -> Kaggle CPU worker (voi
 """
 import datetime, json, os, pathlib, shutil, subprocess, sys, time
 
-import google.generativeai as genai
 import yaml
 
 import content, youtube
+from content import LLM
 from drive_io import Drive
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -53,8 +53,7 @@ def main():
     root_id = os.environ["DRIVE_ROOT_ID"]
     drive_token = os.environ["DRIVE_TOKEN_JSON"]
 
-    genai.configure(api_key=os.environ["GEMINI_API_KEY"])
-    model = genai.GenerativeModel(cfg["llm"]["model"])
+    model = LLM(os.environ["GEMINI_API_KEY"], [cfg["llm"]["model"], *cfg["llm"].get("fallbacks", [])])
     drive = Drive(drive_token, root_id)
 
     # 1. Plan
