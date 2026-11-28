@@ -1,4 +1,3 @@
-
 import json, random, time
 
 
@@ -32,8 +31,9 @@ class LLM:
                 except Exception as e:  # 404 retired model, 429/503 busy, bad JSON, etc.
                     last = e
                     print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
-                    if "404" in str(e):
-                        break  # model gone, go to the next one
+                    msg = str(e)
+                    if "404" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+                        break  # model gone or daily quota used up: retrying is pointless, try the next model
                     time.sleep(15 * (attempt + 1))
         raise last
 
