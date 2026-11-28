@@ -5,7 +5,7 @@ channel:
 
 llm:
   model: gemini-3.8-flash # change if Google retires this name
-  fallbacks: [gemini-3.5-flash-lite]   # tried in order if the main model fails
+  fallbacks: [gemini-3.7-flash, gemini-3.5-flash-lite]   # tried in order if the main model fails
 
 content_mix:              # must add up to 1.0
   whatif: 0.4             # science "what happens if..." questions
