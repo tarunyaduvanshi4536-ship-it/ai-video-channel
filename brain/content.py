@@ -6,8 +6,8 @@ KINDS = {
               "(for example: what happens when a bullet moving at a given speed hits a wall).",
     "explainer": "Suggest one deep, interesting knowledge topic about a famous place, "
                  "invention or historical event (for example: the Taj Mahal).",
-    "story": "Invent one ORIGINAL short story premise with a strong hook, "
-             "two or three named characters and a twist ending.",
+    "story": "Invent one ORIGINAL anime episode premise with a strong hook, "
+             "two or three named recurring characters, emotional stakes and a satisfying ending.",
 }
 
 
@@ -146,9 +146,9 @@ def write_shorts_only(cfg, topic, model):
     plan = _ask_json(model, (
         f"Plan {k} different YouTube Shorts in language code '{lang}' about: {about}\n"
         "Each Short is about 50 seconds, works on its own, covers a different angle, and has a hook and a payoff. "
-        "Facts must be accurate. Also write visual_bible: ONE short English phrase (max 15 words) for the shared look.\n"
+        "Facts must be accurate. Also write visual_bible: a concise English description of the fixed 3D anime art direction. Write character_bible: fixed identity descriptions for every recurring character, especially face shape, eye shape/color, hair, age range and signature features. Keep identities unchanged across scenes.\n"
         'Reply as JSON: {"title": str, "description": str, "tags": [str], "visual_bible": str, '
-        '"shorts": [{"title": str, "summary": str}]}'), "script")
+        '"character_bible": str, "shorts": [{"title": str, "summary": str}]}'), "script")
     items = (plan.get("shorts") or [])[:k]
     if not items:
         raise ValueError("no shorts in the plan")
@@ -163,7 +163,7 @@ def write_shorts_only(cfg, topic, model):
             "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about, "
             "as a STANDING (vertical) picture. Rules: 15-30 words, start with the main subject, concrete place/object/action, "
             "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Every image_prompt must make sense on its own.\n"
+            "Keep recurring characters visually identical in every scene: same face, eye shape/color, hairstyle, skin tone and age. Change only pose, expression, clothing when story requires it, and environment. Use cinematic 3D anime film framing, clear physical action and natural body movement. Keep recurring characters visually identical in every scene: same face, eye shape/color, hairstyle, skin tone and age. Change only pose, expression, clothing when the story requires it, and environment. Show clear physical actions and dynamic poses. Every image_prompt must make sense on its own.\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}'), "script")
         got = (part.get("scenes") or [])[:size]
         if len(got) < 3:
@@ -177,7 +177,7 @@ def write_shorts_only(cfg, topic, model):
         if sc.get("speaker") not in cfg["voices"]:
             sc["speaker"] = "narrator"
     return {"title": plan.get("title") or topic["title"], "description": plan.get("description", ""),
-            "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""),
+            "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "character_bible": plan.get("character_bible", ""),
             "scenes": scenes, "shorts": groups, "short_titles": titles}
 
 
@@ -204,7 +204,7 @@ def write_script(cfg, topic, model):
         "Also write visual_bible: ONE short English phrase (max 15 words) for the shared look "
         "(colour palette, recurring characters).\\n"
         'Reply as JSON: {"title": str, "description": str, "tags": [str], "visual_bible": str, '
-        '"sections": [{"title": str, "summary": str}]}', "script"))
+        '"character_bible": str, "sections": [{"title": str, "summary": str}]}', "script"))
     sections = plan.get("sections") or []
     if not sections:
         raise ValueError("no sections in the plan")
@@ -231,7 +231,7 @@ def write_script(cfg, topic, model):
             "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about. "
             "Rules for image_prompt: 15-30 words, start with the main subject, name the concrete place/object/action, "
             "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Every image_prompt must make sense on its own.\\n"
+            "Keep recurring characters visually identical in every scene: same face, eye shape/color, hairstyle, skin tone and age. Change only pose, expression, clothing when the story requires it, and environment. Show clear physical actions and dynamic poses. Every image_prompt must make sense on its own.\\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}', "script"))
         got = part.get("scenes") or []
         if len(got) < 3:
@@ -244,6 +244,6 @@ def write_script(cfg, topic, model):
         if sc.get("speaker") not in cfg["voices"]:
             sc["speaker"] = "narrator"
     s = {"title": plan.get("title") or topic["title"], "description": plan.get("description", ""),
-         "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "scenes": scenes}
+         "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "character_bible": plan.get("character_bible", ""), "scenes": scenes}
     s["shorts"] = _pick_shorts(model, scenes, ch)
     return s

@@ -280,14 +280,10 @@ def build_video(indices, name, size, fps, pad, scenes, vdur, big_font, motion=No
     with open(lst, "w") as f:
         for c in clips:
             f.write(f"file '{c}'\n")
-    srt = f"{WORK}/{name}.srt"
-    with open(srt, "w", encoding="utf-8") as f:
-        f.write(build_srt(indices, scenes, vdur, pad, per=3 if big_font else 4))
-    style = (f"FontName=Noto Sans Devanagari,Bold=1,FontSize={36 if big_font else 38},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=3,Shadow=1,Alignment=2,MarginV={150 if big_font else 50}")
+    # No hard-coded/burned-in subtitles; captions can be added separately in YouTube Studio.
     out = f"{WORK}/{name}.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst,
-         "-vf", f"subtitles={srt}:force_style='{style}'",
-         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",               # same loudness as normal Shorts (-14 LUFS)
+         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-ar", "44100",
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
     for c in clips:

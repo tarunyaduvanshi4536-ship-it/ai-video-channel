@@ -314,12 +314,18 @@ def generate_images(job, scenes, shard=None):
         pipe.vae.enable_tiling()      # new diffusers: tiling lives on the VAE
     except Exception as e:
         print("vae tiling not enabled:", e, flush=True)
-    negative = "blurry, low quality, deformed, extra fingers, text, watermark, logo, real person, celebrity"
-    bible = " ".join((job["script"].get("visual_bible") or "").split()[:15])
+    negative = ("blurry, low quality, deformed, extra fingers, fused fingers, extra limbs, "
+                "different face, inconsistent character, asymmetrical eyes, bad anatomy, "
+                "flat 2D illustration, text, subtitles, watermark, logo, real person, celebrity")
+    bible = " ".join((job["script"].get("visual_bible") or "").split())
+    character_bible = " ".join((job["script"].get("character_bible") or "").split())
+    identity_lock = (f"Recurring character identity reference: {character_bible}. Preserve exactly the same face, eye shape and color, hairstyle, skin tone, age and facial proportions in every scene." if character_bible else "")
     for i in todo:
         sc = scenes[i]
         stem = f"img_{i:03d}"
-        prompt = f"{sc['image_prompt']}, {bible}, {cfg['style']}"   # scene FIRST: SDXL only reads ~77 tokens
+        prompt = (f"{sc['image_prompt']}. {identity_lock} {bible}. "
+                  f"{cfg['style']}. cinematic composition, dynamic pose, expressive face, "
+                  "natural anatomy, detailed environment, consistent character design")
         image = pipe(prompt=prompt, negative_prompt=negative,
                      width=img_w, height=img_h,
                      num_inference_steps=cfg["steps"]).images[0]
