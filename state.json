@@ -1,6 +1,7 @@
 {
   "used_topics": [
-    "The Lighthouse Ledger"
+    "The Lighthouse Ledger",
+    "The Antikythera Mechanism: The World's First Analog Computer"
   ],
   "videos": [
     {
@@ -11,6 +12,17 @@
         {
           "file": "short_1.mp4",
           "youtube_id": "gV-zYrLOLTI"
+        }
+      ]
+    },
+    {
+      "job": "20261129-0909",
+      "title": "दुनिया का पहला कंप्यूटर: 2000 साल पुराना रहस्य! | Antikythera Mechanism",
+      "kind": "explainer",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "t-9bACuz64U"
         }
       ]
     }
