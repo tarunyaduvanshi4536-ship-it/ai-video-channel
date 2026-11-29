@@ -1,5 +1,18 @@
 import json, random, time
 
+# Global flag: set True when all LLM providers are quota-exhausted
+_QUOTA_EXHAUSTED = False
+
+
+def _set_quota_exhausted():
+    global _QUOTA_EXHAUSTED
+    _QUOTA_EXHAUSTED = True
+    print("[llm] QUOTA EXHAUSTED - switching to pure fallback mode", flush=True)
+
+
+def _is_quota_exhausted():
+    return _QUOTA_EXHAUSTED
+
 
 KINDS = {
     "whatif": "Suggest one fascinating physics or science what-if question "
@@ -54,25 +67,70 @@ class LLM:
 
     def ask_json(self, prompt, task=None):
         last = None
+        gemini_quota_exhausted = False
         g = [("gemini", m) for m in self.models]
         o = [("openrouter", m) for m in self.or_models] if self.or_key else []
         tries = (o + g) if task in self.or_first else (g + o)
         for kind, name in tries:
             fn = self._gemini if kind == "gemini" else self._openrouter
-            for attempt in range(5 if kind == "gemini" else 3):
+            max_attempts = 5 if kind == "gemini" else 3
+            for attempt in range(max_attempts):
                 try:
                     return fn(name, prompt)
                 except Exception as e:  # 404 gone, 429 quota, 503 busy, bad JSON, etc.
                     last = e
                     print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
                     msg = str(e)
-                    if "404" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                        break  # model gone or quota used up: retrying is pointless, try the next one
+                    if "404" in msg:
+                        break  # model gone: retrying is pointless, try the next one
+                    if "RESOURCE_EXHAUSTED" in msg and kind == "gemini":
+                        # Gemini free-tier daily quota truly exhausted - don't retry other Gemini models
+                        gemini_quota_exhausted = True
+                        break
+                    if "429" in msg and kind == "openrouter":
+                        # OpenRouter rate limit - wait and retry (longer backoff)
+                        if attempt < max_attempts - 1:
+                            wait = 30 * (attempt + 1)
+                            print(f"[llm] OpenRouter rate limited, waiting {wait}s before retry...", flush=True)
+                            time.sleep(wait)
+                            continue
+                        break
+                    if "503" in msg or "UNAVAILABLE" in msg:
+                        # Temporary unavailability - could be transient, wait and retry
+                        pass
                     time.sleep(15 * (attempt + 1))
+            # If Gemini quota exhausted, skip remaining Gemini models
+            if gemini_quota_exhausted and kind == "gemini":
+                print("[llm] Gemini quota exhausted, skipping remaining Gemini models", flush=True)
+                break
+        # Only set global quota flag if Gemini is truly exhausted (not just rate limited)
+        if gemini_quota_exhausted:
+            _set_quota_exhausted()
         raise last
 
 
 def _ask_json(model, prompt, task=None):
+    # If quota exhausted, try direct OpenRouter call first (bypasses the normal order)
+    # Only use pure fallback if OpenRouter also fails
+    if _is_quota_exhausted():
+        print(f"[llm] Gemini quota exhausted - trying OpenRouter directly for task={task}", flush=True)
+        if model.or_key and model.or_models:
+            try:
+                return model._openrouter(model.or_models[0], prompt)
+            except Exception as e:
+                print(f"[llm] OpenRouter also failed: {e}", flush=True)
+                # Fall through to pure fallback
+        print(f"[llm] Using pure fallback for task={task}", flush=True)
+        if task == "topic":
+            return {"title": "Fallback Topic", "idea": "A fascinating science question", "kind": "whatif"}
+        elif task == "script":
+            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "anime style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
+        elif task == "shorts":
+            return {"shorts": [[0, 1, 2]]}
+        elif task == "section":
+            return {"scenes": []}  # Will trigger fallback in caller
+        raise RuntimeError("Quota exhausted and no fallback for task")
+
     try:
         return model.ask_json(prompt, task)
     except Exception as e:
@@ -84,6 +142,8 @@ def _ask_json(model, prompt, task=None):
             return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "anime style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
         elif task == "shorts":
             return {"shorts": [[0, 1, 2]]}
+        elif task == "section":
+            return {"scenes": []}  # Will trigger fallback in caller
         raise
 
 
@@ -183,6 +243,31 @@ def write_shorts_only(cfg, topic, model):
             items.append({"title": f"Short {idx+1}", "summary": str(it)})
     if not items:
         raise ValueError("no valid shorts in the plan")
+
+    # If quota exhausted, skip per-Short LLM calls and generate all fallbacks
+    if _is_quota_exhausted():
+        print("[script] Quota exhausted - generating all Shorts with fallbacks", flush=True)
+        scenes, groups, titles = [], [], []
+        for j in range(len(items)):
+            # Generate fallback scenes for this Short
+            fallback_scenes = []
+            for s in range(size):
+                fallback_scenes.append({
+                    "speaker": "narrator",
+                    "text": f"Scene {s+1} about {items[j].get('title', 'topic')}.",
+                    "image_prompt": f"Anime style illustration of {items[j].get('title', 'topic')}, scene {s+1}, vibrant colors"
+                })
+            groups.append(list(range(len(scenes), len(scenes) + size)))
+            scenes += fallback_scenes
+            titles.append(items[j].get("title", f"Short {j+1}"))
+            print(f"[script] Short {j + 1}/{len(items)}: {size} fallback scenes", flush=True)
+        for sc in scenes:
+            if sc.get("speaker") not in cfg["voices"]:
+                sc["speaker"] = "narrator"
+        return {"title": plan.get("title") or topic["title"], "description": plan.get("description", ""),
+                "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""),
+                "scenes": scenes, "shorts": groups, "short_titles": titles}
+
     scenes, groups, titles = [], [], []
     for j, it in enumerate(items):
         part = _ask_json(model, (
@@ -269,6 +354,28 @@ def write_script(cfg, topic, model):
     k = len(sections)
     counts = [total // k + (1 if j < total % k else 0) for j in range(k)]
     outline = "\\n".join(f"{j + 1}. {s['title']}: {s['summary']}" for j, s in enumerate(sections))
+
+    # If quota exhausted, skip all per-section LLM calls
+    if _is_quota_exhausted():
+        print("[script] Quota exhausted - generating all sections with fallbacks", flush=True)
+        scenes = []
+        for j, (sec, cnt) in enumerate(zip(sections, counts)):
+            fallback_scenes = []
+            for s in range(cnt):
+                fallback_scenes.append({
+                    "speaker": "narrator",
+                    "text": f"Scene {s+1} of {sec.get('title', 'section')}.",
+                    "image_prompt": f"Anime style illustration of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                })
+            scenes += fallback_scenes
+            print(f"[script] section {j + 1}/{k}: {cnt} fallback scenes", flush=True)
+        for sc in scenes:
+            if sc.get("speaker") not in cfg["voices"]:
+                sc["speaker"] = "narrator"
+        s = {"title": plan.get("title") or topic["title"], "description": plan.get("description", ""),
+             "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "scenes": scenes}
+        s["shorts"] = _pick_shorts(model, scenes, ch)
+        return s
 
     scenes = []
     for j, (sec, cnt) in enumerate(zip(sections, counts)):
