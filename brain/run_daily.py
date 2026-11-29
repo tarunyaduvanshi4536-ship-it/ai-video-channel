@@ -1,4 +1,3 @@
-
 """The brain. Runs on GitHub Actions once a day.
 plan -> Drive job folder -> Kaggle GPU worker (images) -> Kaggle CPU worker (voice, subtitles, video)
 -> download from Drive -> upload to YouTube (private) -> save state.
@@ -71,23 +70,21 @@ def main():
     model = LLM(os.environ["GEMINI_API_KEY"],
                 [cfg["llm"]["model"], *cfg["llm"].get("fallbacks", [])],
                 os.environ.get("OPENROUTER_API_KEY") or None,
-                cfg["llm"].get("openrouter_models", []))
+                cfg["llm"].get("openrouter_models", []),
+                cfg["llm"].get("openrouter_first_for", []))
     drive = Drive(drive_token, root_id)
 
     # 1. Plan
     topic = content.pick_topic(cfg, state, model)
     log("topic:", topic["title"], f"({topic['kind']})")
     script = content.write_script(cfg, topic, model)
-    bible = script.get("visual_bible", "")
-    for sc in script["scenes"]:
-        sc["image_prompt"] = f"{bible}. {sc['image_prompt']}"
 
     job_id = datetime.datetime.utcnow().strftime("%Y%m%d-%H%M")
     jobs = drive.ensure_folder("jobs")
     job_dir = drive.ensure_folder(job_id, jobs)
     drive.put_json({
         "job_id": job_id, "topic": topic, "script": script,
-        "config": {k: cfg[k] for k in ("voices", "video", "images")},
+        "config": {k: cfg[k] for k in ("voices", "video", "images", "tts", "motion", "channel")},
     }, job_dir, "job.json")
     drive.put_json({"stage": "planned"}, job_dir, "status.json")
     log("job", job_id, "scenes:", len(script["scenes"]))
@@ -101,7 +98,10 @@ def main():
         st = drive.read_json(job_dir, "status.json") or {}
         img = drive.find("images", job_dir)
         n = len(drive.children(img)) if img else 0
-        return f"stage={st.get('stage')} images={n}/{len(script['scenes'])} {st.get('msg', '')}", st.get("stage")
+        clp = drive.find("clips", job_dir)
+        c = len(drive.children(clp)) if clp else 0
+        return (f"stage={st.get('stage')} images={n}/{len(script['scenes'])} clips={c} {st.get('msg', '')}",
+                st.get("stage"))
 
     ok = wait_kernel(gpu, cfg["timeouts"]["gpu_minutes"], gpu_progress)
     stage = (drive.read_json(job_dir, "status.json") or {}).get("stage")
@@ -132,7 +132,12 @@ def main():
         if name == "long.mp4":
             vid = youtube.upload(p, script["title"], script["description"] + note, script["tags"], privacy)
         elif name.startswith("short_") and name.endswith(".mp4"):
-            vid = youtube.upload(p, script["title"], script["description"] + note, script["tags"], privacy, short=True)
+            try:
+                n = int(name[len("short_"):-len(".mp4")])
+                title = (script.get("short_titles") or [])[n - 1]
+            except (ValueError, IndexError):
+                title = script["title"]
+            vid = youtube.upload(p, title, script["description"] + note, script["tags"], privacy, short=True)
         else:
             continue
         uploaded.append({"file": name, "youtube_id": vid})
