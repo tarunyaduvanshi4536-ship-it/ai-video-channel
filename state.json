@@ -1,6 +1,7 @@
 {
   "used_topics": [
-    "The Antikythera Mechanism"
+    "The Antikythera Mechanism",
+    "A Light-Year Long Rigid Rod"
   ],
   "videos": [
     {
@@ -11,6 +12,17 @@
         {
           "file": "short_1.mp4",
           "youtube_id": "WcCcG97Cf9I"
+        }
+      ]
+    },
+    {
+      "job": "20261129-0423",
+      "title": "Light-Year Long Rigid Rod Paradox",
+      "kind": "whatif",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "lDRUiZNnmBE"
         }
       ]
     }
