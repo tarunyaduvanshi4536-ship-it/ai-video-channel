@@ -1,31 +1,30 @@
- · YAML
 channel:
   language: hi            # hi = Hindi, en = English
   mode: shorts_only       # shorts_only = ONLY Shorts (no long video);  full = long video + Shorts
-  short_scene_seconds: 7  # shorts_only: each scene is about this long
+  short_scene_seconds: 5  # shorts_only: each scene is about this long (faster pacing for Shorts)
   long_minutes: 10        # length of the long video. Allowed: 10 to 60 minutes
   min_long_minutes: 10
   max_long_minutes: 60
-  scene_seconds: 16       # one picture + one voice block per about 16 seconds
-  short_scenes: 7         # a Short = this many scenes (7 scenes x 7 s = about 50 s)
-  shorts_per_topic: 1     # first test: 1 Short. Raise to 2-3 once you see how long each moving clip takes
- 
+  scene_seconds: 12       # one picture + one voice block per about 12 seconds (longer videos)
+  short_scenes: 7         # a Short = this many scenes (7 scenes x 5 s = about 35 s, then transitions)
+  shorts_per_topic: 2     # create 2 Shorts per topic to test which performs better
+
 llm:
   model: gemini-3.8-flash # change if Google retires this name
   fallbacks: [gemini-3.7-flash, gemini-3.5-flash-lite]   # tried in order if the main model fails
   openrouter_models: ["nvidia/nemotron-3-ultra-550b-a55b:free"]   # needs the OPENROUTER_API_KEY secret
   openrouter_first_for: [topic, shorts]   # these tasks use Nemotron FIRST (saves Gemini quota). Add "script" to use it for the whole script too.
- 
+
 content_mix:              # must add up to 1.0
   whatif: 0.4             # science "what happens if..." questions
   explainer: 0.3          # knowledge topics (Taj Mahal etc.)
   story: 0.3              # original AI-written stories
- 
+
 voices:                   # Edge-TTS voices (free, run on CPU)
   narrator: {voice: hi-IN-MadhurNeural, rate: "-5%", pitch: "-4Hz"}
   male:     {voice: hi-IN-MadhurNeural, rate: "+5%", pitch: "+6Hz"}
   female:   {voice: hi-IN-SwaraNeural,  rate: "+0%", pitch: "+0Hz"}
- 
+
 motion:                   # camera movement with depth (free): near things move more than far things
   engine: video           # video = REAL moving clips (LTX-Video on the Kaggle GPU) with depth motion as backup;
                           # depth = 2.5D parallax only;  zoom = the old plain slow zoom
@@ -37,7 +36,9 @@ motion:                   # camera movement with depth (free): near things move 
   strength: 0.045         # how much near/far shift (bigger = stronger 3D feel)
   zoom: 0.12              # extra slow dolly-in/out over each scene
   max_long_minutes: 15    # long videos longer than this use the plain slow zoom (depth motion needs CPU time)
- 
+  style: "smooth animation"  # animation style: smooth, cartoon, anime, cinematic
+  frame_interpolation: true  # smooth motion between keyframes
+
 tts:                      # better Hindi voices: Indic Parler-TTS on the Kaggle GPU (free)
   max_minutes: 150        # stop the voice step after this long; the rest uses Edge voices
   engine: parler          # parler = Indic Parler-TTS; edge = skip it and use the Edge voices above
@@ -46,25 +47,29 @@ tts:                      # better Hindi voices: Indic Parler-TTS on the Kaggle 
     narrator: "calm, warm and slightly expressive, with a moderate speed"
     male: "expressive and animated, with a moderate speed"
     female: "slightly expressive and animated, with a moderate speed"
- 
+
 video:
   long_size: [1920, 1080]
   short_size: [1080, 1920]
   fps: 24
   pad_seconds: 0.3
- 
+
 images:                   # made on the Kaggle GPU worker
   model: stabilityai/stable-diffusion-xl-base-1.0
-  style: "animated, vibrant colors, expressive characters"
-  steps: 35
+  style: "anime style, cel-shaded, vibrant colors, expressive characters, clean lines, 2D animation aesthetic"
+  steps: 40
   width: 1152             # landscape size (full mode), multiple of 32
   height: 896
   portrait_width: 896     # standing size (shorts_only mode)
   portrait_height: 1152
- 
+  animation_models:
+    - stabilityai/stable-diffusion-xl-base-1.0
+    - animagine-xl-3.1
+    - nitrosocke/Nitro-Diffusion
+
 upload:
   privacy: private        # you flip to public yourself
- 
+
 timeouts:
   gpu_minutes: 240
   cpu_minutes: 90

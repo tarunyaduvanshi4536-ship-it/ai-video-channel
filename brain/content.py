@@ -138,17 +138,21 @@ def write_shorts_only(cfg, topic, model):
     lang = ch["language"]
     k, size = int(ch["shorts_per_topic"]), int(ch.get("short_scenes", 7))
     secs = int(ch.get("short_scene_seconds", 7))
-    words = max(10, round(secs * 2.2))
+    # ~12-15 words per scene for ~50s Shorts with good pacing
+    words = max(8, round(secs * 2.0))
     story = topic["kind"] == "story"
     speaker_rule = ("Tag each scene with speaker = narrator, male or female." if story
                     else "speaker is always narrator.")
     about = f"{topic['title']} - {topic['idea']}. Type: {topic['kind']}."
     plan = _ask_json(model, (
-        f"Plan {k} different YouTube Shorts in language code '{lang}' about: {about}\n"
-        "Each Short is about 50 seconds, works on its own, covers a different angle, and has a hook and a payoff. "
-        "Facts must be accurate. Also write visual_bible: ONE short English phrase (max 15 words) for the shared look.\n"
+        f"Plan {k} YouTube Shorts in language code '{lang}' about: {about}\n"
+        "Each Short is ~50 seconds with exactly {size} scenes. "
+        "CRITICAL: Scene 1 must grab attention in FIRST 3 seconds with a strong hook "
+        "(question, surprising fact, or urgent question). The last scene must have a payoff "
+        "and a very short follow call-to-action. Facts must be accurate. "
+        "Also write visual_bible: ONE short English phrase (max 10 words) for the shared look across all Shorts.\n"
         'Reply as JSON: {"title": str, "description": str, "tags": [str], "visual_bible": str, '
-        '"shorts": [{"title": str, "summary": str}]}'), "script")
+        '"shorts": [{"title": str, "summary": str}]}').replace("{size}", str(size)).replace("{words}", str(words)), "script")
     items = (plan.get("shorts") or [])[:k]
     if not items:
         raise ValueError("no shorts in the plan")
@@ -157,14 +161,17 @@ def write_shorts_only(cfg, topic, model):
         part = _ask_json(model, (
             f"Write Short {j + 1} of {len(items)} in language code '{lang}' about: {about}\n"
             f"This Short: '{it['title']}': {it['summary']}\n"
-            f"Write exactly {size} scenes, each about {words} words (one or two short sentences). "
-            "Scene 1 must be a hook that grabs attention in 3 seconds. The last scene is the payoff plus a very short "
-            f"line asking viewers to follow. Facts must be accurate. {speaker_rule}\n"
-            "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about, "
-            "as a STANDING (vertical) picture. Rules: 18-35 words, start with the main subject, concrete place/object/action with vivid detail, "
-            "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Include one dynamic element (camera move, character action, or environmental change). "
-            "Every image_prompt must make sense on its own and be visually distinct from other scenes.\n"
+            f"Write exactly {size} scenes. Each scene: ~{words} words (one short sentence, max 2). "
+            "Scene 1: Hook in first 3 seconds — make viewer want to keep watching. "
+            "Scenes 2-{size-1}: Build with engaging content, vivid description, or mini-conflict. "
+            "Scene {size}: Payoff + brief follow call-to-action (like, follow, comment). "
+            "Facts must be accurate. {speaker_rule}\n"
+            "Each scene needs an image_prompt in ENGLISH for an ANIMATION STYLE vertical picture. Rules: "
+            "12-20 words, start with main subject, anime/cel-shaded style, clean lines, vibrant colors. "
+            "Describe concrete character pose/action with specific animation details (expressions, motion lines, effects). "
+            "No abstract words, no text in image, no real/famous people, no logos. "
+            "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
+            "Every prompt must be VISUALLY UNIQUE — different character, angle, or action per scene.\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}'), "script")
         got = (part.get("scenes") or [])[:size]
         if len(got) < 3:
@@ -229,11 +236,12 @@ def write_script(cfg, topic, model):
             f"Each scene is about {words} words (1-3 sentences). {extra}"
             f"The story so far ends with: {tail}\\n"
             f"Facts must be accurate. {speaker_rule}\\n"
-            "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about. "
-            "Rules for image_prompt: 18-35 words, start with the main subject, name the concrete place/object/action with vivid detail, "
-            "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Include one dynamic element (camera move, character action, or environmental change). "
-            "Every image_prompt must make sense on its own and be visually distinct from other scenes.\\n"
+            "Each scene needs an image_prompt in ENGLISH for an ANIMATION STYLE picture. Rules: "
+            "12-20 words, start with main subject, anime/cel-shaded style, clean lines, vibrant colors. "
+            "Describe concrete character pose/action with specific animation details (expressions, motion lines, effects). "
+            "No abstract words, no text in image, no real/famous people, no logos. "
+            "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
+            "Every prompt must be VISUALLY UNIQUE — different character, angle, or action per scene.\\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}', "script"))
         got = part.get("scenes") or []
         if len(got) < 3:
