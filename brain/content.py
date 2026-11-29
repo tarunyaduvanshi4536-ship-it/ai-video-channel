@@ -161,9 +161,10 @@ def write_shorts_only(cfg, topic, model):
             "Scene 1 must be a hook that grabs attention in 3 seconds. The last scene is the payoff plus a very short "
             f"line asking viewers to follow. Facts must be accurate. {speaker_rule}\n"
             "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about, "
-            "as a STANDING (vertical) picture. Rules: 15-30 words, start with the main subject, concrete place/object/action, "
+            "as a STANDING (vertical) picture. Rules: 18-35 words, start with the main subject, concrete place/object/action with vivid detail, "
             "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Every image_prompt must make sense on its own.\n"
+            "Include one dynamic element (camera move, character action, or environmental change). "
+            "Every image_prompt must make sense on its own and be visually distinct from other scenes.\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}'), "script")
         got = (part.get("scenes") or [])[:size]
         if len(got) < 3:
@@ -229,9 +230,10 @@ def write_script(cfg, topic, model):
             f"The story so far ends with: {tail}\\n"
             f"Facts must be accurate. {speaker_rule}\\n"
             "Each scene needs an image_prompt in ENGLISH that shows EXACTLY what that scene's text is about. "
-            "Rules for image_prompt: 15-30 words, start with the main subject, name the concrete place/object/action, "
+            "Rules for image_prompt: 18-35 words, start with the main subject, name the concrete place/object/action with vivid detail, "
             "no abstract words, no text in the image, no real or famous people, no logos. "
-            "Every image_prompt must make sense on its own.\\n"
+            "Include one dynamic element (camera move, character action, or environmental change). "
+            "Every image_prompt must make sense on its own and be visually distinct from other scenes.\\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}', "script"))
         got = part.get("scenes") or []
         if len(got) < 3:
