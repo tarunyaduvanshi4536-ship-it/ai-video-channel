@@ -3,8 +3,10 @@
 import subprocess, sys, os, traceback
 SHARD = os.environ.get("IMG_SHARD")        # set to "k/n" only inside a helper process (one per GPU)
 if not SHARD:
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "diffusers", "transformers",
-                    "accelerate", "safetensors", "sentencepiece", "protobuf", "ftfy", "google-api-python-client",
+    # Use pip cache to speed up installs on Kaggle
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "--cache-dir", "/tmp/pip-cache",
+                    "diffusers", "transformers", "accelerate", "safetensors",
+                    "sentencepiece", "protobuf", "ftfy", "google-api-python-client",
                     "google-auth"], check=False)
 
 import io, json, os

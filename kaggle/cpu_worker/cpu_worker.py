@@ -1,8 +1,8 @@
 # CPU WORKER: voices (Edge-TTS), subtitles (from the script text), video assembly (ffmpeg).
 # The brain injects JOB_ID, DRIVE_ROOT_ID, DRIVE_TOKEN_JSON above this line before pushing.
 import subprocess, sys, os, glob, asyncio, traceback
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts",
-                "google-api-python-client", "google-auth", "opencv-python-headless", "numpy"], check=False)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--cache-dir", "/tmp/pip-cache",
+                "edge-tts", "google-api-python-client", "google-auth", "opencv-python-headless", "numpy"], check=False)
 subprocess.run("which ffmpeg >/dev/null 2>&1 || apt-get install -y -qq ffmpeg >/dev/null 2>&1", shell=True)
 subprocess.run("apt-get install -y -qq fonts-noto-core >/dev/null 2>&1; fc-cache -f >/dev/null 2>&1", shell=True)
 import edge_tts
