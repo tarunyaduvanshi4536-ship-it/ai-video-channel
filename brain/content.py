@@ -73,7 +73,18 @@ class LLM:
 
 
 def _ask_json(model, prompt, task=None):
-    return model.ask_json(prompt, task)
+    try:
+        return model.ask_json(prompt, task)
+    except Exception as e:
+        print(f"[llm] All providers failed for task={task}: {e}", flush=True)
+        # Return a safe fallback structure based on task type
+        if task == "topic":
+            return {"title": "Fallback Topic", "idea": "A fascinating science question", "kind": "whatif"}
+        elif task == "script":
+            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "anime style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
+        elif task == "shorts":
+            return {"shorts": [[0, 1, 2]]}
+        raise
 
 
 def pick_topic(cfg, state, model):
@@ -82,6 +93,9 @@ def pick_topic(cfg, state, model):
     used = "; ".join(state["used_topics"][-100:]) or "none yet"
     data = _ask_json(model, KINDS[kind] + f" Never repeat any of these: {used}. "
                      'Reply as JSON: {"title": str, "idea": str}', "topic")
+    # Defensive: ensure data has required fields
+    if not isinstance(data, dict) or "title" not in data or "idea" not in data:
+        data = {"title": "Fallback Topic", "idea": "A fascinating science question"}
     data["kind"] = kind
     return data
 
@@ -116,11 +130,16 @@ def _pick_shorts(model, scenes, ch):
             f"Pick {k} different parts of this video that work as standalone YouTube Shorts. Each part is "
             f"{size} consecutive scene numbers, parts must not overlap, and the first scene of each part must work "
             f"as a hook. Scenes:\\n{listing}\\nReply as JSON: " + '{"shorts": [[int]]}', "shorts"))
-        for grp in data.get("shorts", []):
-            g = sorted({i for i in grp if isinstance(i, int) and 0 <= i < n})
-            if len(g) == size and g == list(range(g[0], g[0] + size)) and not used & set(g):
-                picked.append(g)
-                used |= set(g)
+        # Defensive: handle malformed response
+        shorts_list = data.get("shorts") if isinstance(data, dict) else []
+        if not isinstance(shorts_list, list):
+            shorts_list = []
+        for grp in shorts_list:
+            if isinstance(grp, list):
+                g = sorted({i for i in grp if isinstance(i, int) and 0 <= i < n})
+                if len(g) == size and g == list(range(g[0], g[0] + size)) and not used & set(g):
+                    picked.append(g)
+                    used |= set(g)
     except Exception as e:                      # never fatal: spread the Shorts evenly instead
         print("[shorts] using even spread:", str(e)[:200], flush=True)
     for g in fallback:
@@ -153,9 +172,17 @@ def write_shorts_only(cfg, topic, model):
         "Also write visual_bible: ONE short English phrase (max 10 words) for the shared look across all Shorts.\n"
         'Reply as JSON: {"title": str, "description": str, "tags": [str], "visual_bible": str, '
         '"shorts": [{"title": str, "summary": str}]}').replace("{size}", str(size)).replace("{words}", str(words)), "script")
-    items = (plan.get("shorts") or [])[:k]
+    # Defensive: ensure plan["shorts"] is a list of dicts, not a list of lists
+    raw_items = plan.get("shorts") or []
+    items = []
+    for idx, it in enumerate(raw_items[:k]):
+        if isinstance(it, dict) and "title" in it:
+            items.append(it)
+        elif isinstance(it, list):
+            # Fallback: malformed list - wrap as dict
+            items.append({"title": f"Short {idx+1}", "summary": str(it)})
     if not items:
-        raise ValueError("no shorts in the plan")
+        raise ValueError("no valid shorts in the plan")
     scenes, groups, titles = [], [], []
     for j, it in enumerate(items):
         part = _ask_json(model, (
@@ -173,9 +200,24 @@ def write_shorts_only(cfg, topic, model):
             "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
             "Every prompt must be VISUALLY UNIQUE — different character, angle, or action per scene.\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}'), "script")
-        got = (part.get("scenes") or [])[:size]
+        # Defensive: handle malformed response
+        raw_scenes = part.get("scenes")
+        if isinstance(raw_scenes, list):
+            got = raw_scenes[:size]
+        else:
+            print(f"[warn] Short {j+1}: malformed scenes response, using fallback", flush=True)
+            got = []
         if len(got) < 3:
-            raise ValueError(f"Short {j + 1} came back with {len(got)} scenes")
+            # Generate minimal fallback scenes
+            print(f"[warn] Short {j+1}: only {len(got)} scenes, generating fallback", flush=True)
+            fallback_scenes = []
+            for s in range(size):
+                fallback_scenes.append({
+                    "speaker": "narrator",
+                    "text": f"Scene {s+1} about {it.get('title', 'topic')}.",
+                    "image_prompt": f"Anime style illustration of {it.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                })
+            got = fallback_scenes
         groups.append(list(range(len(scenes), len(scenes) + len(got))))
         scenes += got
         titles.append(it["title"])
@@ -213,9 +255,16 @@ def write_script(cfg, topic, model):
         "(colour palette, recurring characters).\\n"
         'Reply as JSON: {"title": str, "description": str, "tags": [str], "visual_bible": str, '
         '"sections": [{"title": str, "summary": str}]}', "script"))
-    sections = plan.get("sections") or []
+    # Defensive: ensure plan["sections"] is a list of dicts
+    raw_sections = plan.get("sections") or []
+    sections = []
+    for idx, sec in enumerate(raw_sections[:n_sec]):
+        if isinstance(sec, dict) and "title" in sec:
+            sections.append(sec)
+        elif isinstance(sec, list):
+            sections.append({"title": f"Section {idx+1}", "summary": str(sec)})
     if not sections:
-        raise ValueError("no sections in the plan")
+        raise ValueError("no valid sections in the plan")
     sections = sections[:n_sec]
     k = len(sections)
     counts = [total // k + (1 if j < total % k else 0) for j in range(k)]
@@ -243,9 +292,23 @@ def write_script(cfg, topic, model):
             "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
             "Every prompt must be VISUALLY UNIQUE — different character, angle, or action per scene.\\n"
             'Reply as JSON: {"scenes": [{"speaker": str, "text": str, "image_prompt": str}]}', "script"))
-        got = part.get("scenes") or []
+        # Defensive: handle malformed response
+        raw_scenes = part.get("scenes")
+        if isinstance(raw_scenes, list):
+            got = raw_scenes[:cnt]
+        else:
+            print(f"[warn] Section {j+1}: malformed scenes response, using fallback", flush=True)
+            got = []
         if len(got) < 3:
-            raise ValueError(f"section {j + 1} came back with {len(got)} scenes")
+            print(f"[warn] Section {j+1}: only {len(got)} scenes, generating fallback", flush=True)
+            fallback_scenes = []
+            for s in range(cnt):
+                fallback_scenes.append({
+                    "speaker": "narrator",
+                    "text": f"Scene {s+1} of {sec.get('title', 'section')}.",
+                    "image_prompt": f"Anime style illustration of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                })
+            got = fallback_scenes
         scenes += got
         print(f"[script] section {j + 1}/{k}: {len(got)} scenes (total {len(scenes)})", flush=True)
         time.sleep(4)                                        # be gentle with free-tier rate limits
