@@ -1,1 +1,18 @@
-{"used_topics": [], "videos": []}
+{
+  "used_topics": [
+    "The Lighthouse Ledger"
+  ],
+  "videos": [
+    {
+      "job": "20261129-0536",
+      "title": "द लाइटहाउस लेजर: मौत की रहस्यमयी डायरी",
+      "kind": "story",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "gV-zYrLOLTI"
+        }
+      ]
+    }
+  ]
+}
