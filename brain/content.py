@@ -46,6 +46,7 @@ class LLM:
         self.or_key = openrouter_key
         self.or_models = openrouter_models or []
         self.or_first = set(or_first or [])          # tasks that try OpenRouter before Gemini
+        self.gemini_down_until = 0.0                 # while now < this, Gemini is treated as busy -> OpenRouter first
 
     def _gemini(self, name, prompt):
         out = self.client.models.generate_content(
@@ -70,10 +71,19 @@ class LLM:
         gemini_quota_exhausted = False
         g = [("gemini", m) for m in self.models]
         o = [("openrouter", m) for m in self.or_models] if self.or_key else []
-        tries = (o + g) if task in self.or_first else (g + o)
+        gemini_busy = time.time() < self.gemini_down_until
+        if gemini_busy:
+            print("[llm] Gemini marked busy (recent 503s) - OpenRouter first", flush=True)
+        tries = (o + g) if (task in self.or_first or gemini_busy) else (g + o)
+        gemini_503_models = 0
         for kind, name in tries:
+            if kind == "gemini" and gemini_quota_exhausted:
+                continue   # skip other Gemini models but still fall through to OpenRouter
             fn = self._gemini if kind == "gemini" else self._openrouter
-            max_attempts = 5 if kind == "gemini" else 3
+            # 503 = capacity problem on Google's side, hammering it for minutes does not help:
+            # 2 quick tries per Gemini model, then move on to the next model / OpenRouter.
+            max_attempts = 2 if kind == "gemini" else 3
+            hit_503 = False
             for attempt in range(max_attempts):
                 try:
                     return fn(name, prompt)
@@ -81,29 +91,31 @@ class LLM:
                     last = e
                     print(f"[llm] {name} try {attempt + 1} failed: {e}", flush=True)
                     msg = str(e)
+                    last_try = attempt == max_attempts - 1
                     if "404" in msg:
                         break  # model gone: retrying is pointless, try the next one
                     if "RESOURCE_EXHAUSTED" in msg and kind == "gemini":
-                        # Gemini free-tier daily quota truly exhausted - don't retry other Gemini models
                         gemini_quota_exhausted = True
                         break
                     if "429" in msg and kind == "openrouter":
-                        # OpenRouter rate limit - wait and retry (longer backoff)
-                        if attempt < max_attempts - 1:
+                        if not last_try:
                             wait = 30 * (attempt + 1)
-                            print(f"[llm] OpenRouter rate limited, waiting {wait}s before retry...", flush=True)
+                            print(f"[llm] OpenRouter rate limited, waiting {wait}s...", flush=True)
                             time.sleep(wait)
                             continue
                         break
                     if "503" in msg or "UNAVAILABLE" in msg:
-                        # Temporary unavailability - could be transient, wait and retry
-                        pass
-                    time.sleep(15 * (attempt + 1))
-            # If Gemini quota exhausted, skip remaining Gemini models
+                        hit_503 = True
+                    if not last_try:   # never sleep after the final attempt
+                        time.sleep(5 * (attempt + 1) + random.random() * 3 if hit_503 else 15 * (attempt + 1))
+            if hit_503 and kind == "gemini":
+                gemini_503_models += 1
+                if gemini_503_models >= len(self.models):
+                    # every Gemini model returned 503 -> try OpenRouter first for the next 10 minutes
+                    self.gemini_down_until = time.time() + 600
+                    print("[llm] all Gemini models busy - cooling down Gemini for 10 min", flush=True)
             if gemini_quota_exhausted and kind == "gemini":
                 print("[llm] Gemini quota exhausted, skipping remaining Gemini models", flush=True)
-                break
-        # Only set global quota flag if Gemini is truly exhausted (not just rate limited)
         if gemini_quota_exhausted:
             _set_quota_exhausted()
         raise last
