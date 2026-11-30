@@ -46,6 +46,7 @@ class LLM:
         self.or_key = openrouter_key
         self.or_models = openrouter_models or []
         self.or_first = set(or_first or [])          # tasks that try OpenRouter before Gemini
+        self.model_down_until = {}                   # model name -> time until which it is skipped after 503s
         self.gemini_down_until = 0.0                 # while now < this, Gemini is treated as busy -> OpenRouter first
 
     def _gemini(self, name, prompt):
@@ -69,7 +70,9 @@ class LLM:
     def ask_json(self, prompt, task=None):
         last = None
         gemini_quota_exhausted = False
-        g = [("gemini", m) for m in self.models]
+        now = time.time()
+        live = [m for m in self.models if self.model_down_until.get(m, 0) <= now]
+        g = [("gemini", m) for m in (live or self.models)]
         o = [("openrouter", m) for m in self.or_models] if self.or_key else []
         gemini_busy = time.time() < self.gemini_down_until
         if gemini_busy:
@@ -109,8 +112,9 @@ class LLM:
                     if not last_try:   # never sleep after the final attempt
                         time.sleep(5 * (attempt + 1) + random.random() * 3 if hit_503 else 15 * (attempt + 1))
             if hit_503 and kind == "gemini":
+                self.model_down_until[name] = time.time() + 300   # skip this model for 5 min
                 gemini_503_models += 1
-                if gemini_503_models >= len(self.models):
+                if gemini_503_models >= len(g):
                     # every Gemini model returned 503 -> try OpenRouter first for the next 10 minutes
                     self.gemini_down_until = time.time() + 600
                     print("[llm] all Gemini models busy - cooling down Gemini for 10 min", flush=True)
@@ -439,3 +443,4 @@ def write_script(cfg, topic, model):
          "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "scenes": scenes}
     s["shorts"] = _pick_shorts(model, scenes, ch)
     return s
+    
