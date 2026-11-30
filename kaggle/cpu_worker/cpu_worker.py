@@ -112,6 +112,17 @@ drive = Drive(DRIVE_TOKEN_JSON, DRIVE_ROOT_ID)
 job_dir = drive.find(JOB_ID, drive.find("jobs"))
 
 
+def _job_cfg():
+    try:
+        return (drive.read_json(job_dir, "job.json") or {}).get("config") or {}
+    except Exception:
+        return {}
+
+
+LANG = ((_job_cfg().get("channel") or {}).get("language") or "").lower()
+CAPTIONS = bool((_job_cfg().get("video") or {}).get("captions", True))
+
+
 def set_stage(stage, msg=""):
     drive.put_json({"stage": stage, "msg": msg}, job_dir, "status.json")
 
@@ -269,7 +280,7 @@ def make_clip(i, out, w, h, fps, pad, vdur, motion=None):
          "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(fps), out])
 
 
-def build_video(indices, name, size, fps, pad, scenes, vdur, big_font, motion=None):
+def build_video(indices, name, size, fps, pad, scenes, vdur, big_font, motion=None, captions=True):
     w, h = size
     clips = []
     for i in indices:
@@ -280,16 +291,23 @@ def build_video(indices, name, size, fps, pad, scenes, vdur, big_font, motion=No
     with open(lst, "w") as f:
         for c in clips:
             f.write(f"file '{c}'\n")
-    srt = f"{WORK}/{name}.srt"
-    with open(srt, "w", encoding="utf-8") as f:
-        f.write(build_srt(indices, scenes, vdur, pad, per=3 if big_font else 4))
-    style = (f"FontName=Noto Sans Devanagari,Bold=1,FontSize={36 if big_font else 38},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=3,Shadow=1,Alignment=2,MarginV={150 if big_font else 50}")
     out = f"{WORK}/{name}.mp4"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst,
-         "-vf", f"subtitles={srt}:force_style='{style}'",
-         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",               # same loudness as normal Shorts (-14 LUFS)
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-ar", "44100",
-         "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
+    vf = None
+    if captions:
+        srt = f"{WORK}/{name}.srt"
+        with open(srt, "w", encoding="utf-8") as f:
+            f.write(build_srt(indices, scenes, vdur, pad, per=3 if big_font else 4))
+        font = "Noto Sans" if (LANG or "").startswith("en") else "Noto Sans Devanagari"
+        style = (f"FontName={font},Bold=1,FontSize={36 if big_font else 38},PrimaryColour=&H00FFFFFF,"
+                 f"OutlineColour=&H00000000,Outline=3,Shadow=1,Alignment=2,MarginV={150 if big_font else 50}")
+        vf = f"subtitles={srt}:force_style='{style}'"
+    cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst]
+    if vf:
+        cmd += ["-vf", vf]
+    cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11",               # same loudness as normal Shorts (-14 LUFS)
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-ar", "44100",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+    run(cmd)
     for c in clips:
         os.remove(c)
     return out
@@ -318,11 +336,12 @@ def main():
     print(f"long video: {minutes:.1f} min, depth motion: {bool(long_motion)}, fps: {long_fps}", flush=True)
     if (cfg.get("channel") or {}).get("mode") != "shorts_only":
         long_path = build_video(list(range(len(scenes))), "long", v["long_size"], long_fps,
-                                v["pad_seconds"], scenes, vdur, big_font=False, motion=long_motion)
+                                v["pad_seconds"], scenes, vdur, big_font=False, motion=long_motion,
+                                captions=CAPTIONS)
         drive.upload(long_path, final_dir, "long.mp4")
     for n, grp in enumerate(script["shorts"], 1):
         p = build_video(grp, f"short_{n}", v["short_size"], v["fps"], v["pad_seconds"],
-                        scenes, vdur, big_font=True, motion=cfg.get("motion"))
+                        scenes, vdur, big_font=True, motion=cfg.get("motion"), captions=CAPTIONS)
         drive.upload(p, final_dir, f"short_{n}.mp4")
     set_stage("video_done")
     print("CPU job finished.")

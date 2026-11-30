@@ -5,7 +5,7 @@ Everything is original content: science "what if" videos, knowledge explainers, 
 Setup steps are in SETUP_GUIDE.md (separate file).
 
     ai-video-channel/
-      config.yaml                  settings: language, voices, image style, content mix
+      config.yaml                  settings: language, voices, image style, content mix, captions on/off
       requirements.txt             needed only by the brain
       state.json                   topics already made (the brain updates this)
       .github/workflows/daily.yml  the daily timer
