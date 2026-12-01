@@ -125,6 +125,25 @@ class LLM:
         raise last
 
 
+def _clean_scenes(raw, title="topic"):
+    """LLMs sometimes return scenes missing fields (or non-dicts). Repair so downstream never KeyErrors."""
+    out = []
+    for n, sc in enumerate(raw or []):
+        if not isinstance(sc, dict):
+            continue
+        text = str(sc.get("text") or "").strip()
+        if not text:
+            continue                      # nothing to narrate -> drop the scene
+        ip = str(sc.get("image_prompt") or "").strip()
+        if not ip:
+            ip = f"Anime style illustration of {title}: {text[:90]}, vibrant colors, cel-shaded"
+            print(f"[warn] scene {n+1} had no image_prompt - built one from its text", flush=True)
+        sc["text"], sc["image_prompt"] = text, ip
+        sc.setdefault("speaker", "narrator")
+        out.append(sc)
+    return out
+
+
 def _ask_json(model, prompt, task=None):
     # If quota exhausted, try direct OpenRouter call first (bypasses the normal order)
     # Only use pure fallback if OpenRouter also fails
@@ -304,7 +323,7 @@ def write_shorts_only(cfg, topic, model):
         # Defensive: handle malformed response
         raw_scenes = part.get("scenes")
         if isinstance(raw_scenes, list):
-            got = raw_scenes[:size]
+            got = _clean_scenes(raw_scenes[:size], it.get('title', 'topic'))
         else:
             print(f"[warn] Short {j+1}: malformed scenes response, using fallback", flush=True)
             got = []
@@ -418,7 +437,7 @@ def write_script(cfg, topic, model):
         # Defensive: handle malformed response
         raw_scenes = part.get("scenes")
         if isinstance(raw_scenes, list):
-            got = raw_scenes[:cnt]
+            got = _clean_scenes(raw_scenes[:cnt], sec.get('title', 'topic'))
         else:
             print(f"[warn] Section {j+1}: malformed scenes response, using fallback", flush=True)
             got = []
@@ -443,4 +462,3 @@ def write_script(cfg, topic, model):
          "tags": plan.get("tags", []), "visual_bible": plan.get("visual_bible", ""), "scenes": scenes}
     s["shorts"] = _pick_shorts(model, scenes, ch)
     return s
-    
