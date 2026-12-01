@@ -1,0 +1,70 @@
+# Topic Pools for Daily Selection
+# Weights determine probability of selection
+
+topic_pools:
+  science:
+    weight: 45
+    topics:
+      - "Quantum mechanics explained simply"
+      - "Why black holes don't actually suck"
+      - "The double-slit experiment and reality"
+      - "How CRISPR gene editing works"
+      - "The physics of superconductors"
+      - "Why time moves forward (entropy)"
+      - "The mystery of dark matter"
+      - "How nuclear fusion powers stars"
+      - "The science of consciousness"
+      - "Why water is weird (anomalies)"
+      - "The physics of rainbows"
+      - "How semiconductors changed the world"
+      - "The science of sleep and dreams"
+      - "Why gravity is not a force (relativity)"
+      - "The chemistry of fire"
+
+  ai:
+    weight: 35
+    topics:
+      - "How LLMs actually work (transformers)"
+      - "The history of neural networks"
+      - "Why AI hallucinates"
+      - "RLHF: Teaching AI human values"
+      - "The scaling laws of AI"
+      - "How diffusion models create images"
+      - "AI alignment: the hard problem"
+      - "From perceptrons to GPT"
+      - "How attention mechanism works"
+      - "The compute required for AGI"
+      - "AI in scientific discovery"
+      - "Multimodal models explained"
+      - "The bitter lesson of AI"
+      - "How RAG works"
+      - "AI agents and tool use"
+
+  history:
+    weight: 20
+    topics:
+      - "The Library of Alexandria: what we lost"
+      - "How the printing press changed everything"
+      - "The Silk Road: first globalization"
+      - "Why Rome fell (and why it didn't)"
+      - "The scientific revolution's hidden figures"
+      - "How coffee houses sparked the Enlightenment"
+      - "The Mongol Empire's postal system"
+      - "Viking navigation without compasses"
+      - "The history of zero as a number"
+      - "How the microwave was invented by accident"
+      - "The space race's forgotten missions"
+      - "Tesla vs Edison: the current war"
+      - "How anesthesia changed surgery"
+      - "The Green Revolution that fed billions"
+      - "Why the Bronze Age collapsed"
+
+# Daily selection rules
+selection_rules:
+  videos_per_day: 3
+  shorts_count: 2
+  long_count: 1
+  max_short_duration_seconds: 70
+  max_long_duration_seconds: 900  # 15 minutes
+  no_duplicate_topics_per_day: true
+  ensure_topic_variety: true  # Spread across pools over week

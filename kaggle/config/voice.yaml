@@ -1,0 +1,39 @@
+# TTS Voice Configuration
+
+voice:
+  provider: "edge_tts"  # or "kokoro" via FreeLLMAPI
+  language: "en-US"
+  voice_name: "en-US-ChristopherNeural"  # Male, clear, good for education
+  # Alternatives: en-US-GuyNeural, en-US-EricNeural, en-GB-RyanNeural
+
+  # Speed: 1.0 = normal, 1.2 = 20% faster (as requested)
+  speed: 1.2
+
+  # Pitch: 0 = normal, -10 to +10
+  pitch: 0
+
+  # Volume: 0 = normal, -10 to +10
+  volume: 0
+
+# Per-video-type overrides (optional)
+overrides:
+  shorts:
+    speed: 1.25  # Slightly faster for shorts
+    voice_name: "en-US-ChristopherNeural"
+
+  long:
+    speed: 1.15  # Slightly slower for long-form
+    voice_name: "en-US-ChristopherNeural"
+
+# Caption settings (used in video_assemble.py)
+captions:
+  enabled: true
+  word_by_word: true
+  font_size: 48
+  font_color: "white"
+  outline_color: "black"
+  outline_width: 2
+  highlight_color: "yellow"
+  position: "bottom-center"
+  margin_bottom: 100  # pixels from bottom
+  max_chars_per_line: 35

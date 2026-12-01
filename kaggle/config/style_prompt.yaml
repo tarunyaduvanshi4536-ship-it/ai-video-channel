@@ -1,0 +1,43 @@
+# Visual Style Configuration
+# Derived from Gemini analysis of reference video
+
+style_prompt: |
+  stylized 3D amusement park environment, bright vivid colors, clean game-engine textures, 2D flat white oval-head stick-limb cartoon character with bold black outlines, expressive face, dynamic camera angle, crisp shadows, vertical 9:16 framing, playful cartoon physics aesthetic
+
+negative_prompt: |
+  photorealistic, 3D realistic human skin, gritty textures, dark horror, blurry bokeh, anime, complex text, watermarks, low resolution, messy anatomy
+
+# Character presets for consistency
+characters:
+  protagonist:
+    description: "2D flat white oval-head stick-limb cartoon character, red cap, yellow shirt, blue overalls, bold black outlines, expressive face"
+    style_tags: ["white oval head", "thin black stick limbs", "red cap", "yellow shirt", "blue overalls", "bold black outlines"]
+
+  rival:
+    description: "2D flat white oval-head stick-limb cartoon character, dark swept hair, white vest over dark shirt, smug expression, bold black outlines"
+    style_tags: ["white oval head", "thin black stick limbs", "dark swept hair", "white vest", "dark shirt", "smug expression", "bold black outlines"]
+
+# Environment presets
+environments:
+  day_park:
+    description: "bright green rolling hills, blue sky, amusement park structures, vivid primary colors"
+    style_tags: ["vivid sky blue", "bright lime green grass", "red roller coaster tracks", "yellow accents", "clean 3D geometry"]
+
+  night_park:
+    description: "deep navy sky, glowing warm lights, neon track glows, lanterns, starry background"
+    style_tags: ["deep navy indigo sky", "glowing orange gold lights", "neon track trails", "warm light pools", "white moon stars"]
+
+# Technical settings
+technical:
+  aspect_ratio: "9:16"
+  resolution: "1080x1920"  # Shorts
+  long_resolution: "1920x1080"  # Long video (horizontal)
+  fps: 30
+  scene_duration_range: [1.5, 4.0]  # seconds per shot
+  caption_style:
+    position: "bottom-center"
+    font: "bold sans-serif"
+    color: "white"
+    outline: "black"
+    highlight_color: "yellow"
+    word_by_word: true

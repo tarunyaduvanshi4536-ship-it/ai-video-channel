@@ -1,0 +1,24 @@
+# Core dependencies
+requests>=2.31.0
+pyyaml>=6.0
+python-dotenv>=1.0.0
+
+# Video processing
+moviepy>=1.0.3
+opencv-python-headless>=4.8.0
+pillow>=10.0.0
+
+# YouTube API
+google-auth>=2.23.0
+google-auth-oauthlib>=1.1.0
+google-auth-httplib2>=0.1.1
+google-api-python-client>=2.100.0
+
+# Kaggle
+kaggle>=1.5.16
+
+# TTS fallback
+edge-tts>=6.1.0
+
+# Utilities
+tqdm>=4.66.0
