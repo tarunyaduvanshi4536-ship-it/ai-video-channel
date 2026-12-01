@@ -1,3 +1,6 @@
+
+
+
 # GPU WORKER: makes one image per scene, uploads each to Drive, then ends (GPU is released).
 # The brain injects JOB_ID, DRIVE_ROOT_ID, DRIVE_TOKEN_JSON above this line before pushing.
 import subprocess, sys, os, traceback
@@ -321,7 +324,7 @@ def generate_images(job, scenes, shard=None):
     for i in todo:
         sc = scenes[i]
         stem = f"img_{i:03d}"
-        prompt = f"{sc['image_prompt']}, {bible}, {cfg['style']}"   # scene FIRST: SDXL only reads ~77 tokens
+        prompt = f"{sc.get('image_prompt') or sc.get('text') or 'anime scene'}, {bible}, {cfg['style']}"   # scene FIRST: SDXL only reads ~77 tokens
         image = pipe(prompt=prompt, negative_prompt=negative,
                      width=img_w, height=img_h,
                      num_inference_steps=cfg["steps"]).images[0]
@@ -411,7 +414,7 @@ def make_clips(job, scenes, shard=None):
         try:
             drive.download(imgs[f"img_{i:03d}"], src)
             image = Image.open(src).convert("RGB").resize((w, h))
-            prompt = f"{scenes[i]['image_prompt']}. Smooth natural motion, slow camera movement."
+            prompt = f"{scenes[i].get('image_prompt') or scenes[i].get('text') or 'anime scene'}. Smooth natural motion, slow camera movement."
             t0 = time.time()
             frames = pipe(image=image, prompt=prompt, negative_prompt=neg, width=w, height=h,
                           num_frames=int(mo.get("video_frames", 97)), num_inference_steps=int(mo.get("video_steps", 30)),
