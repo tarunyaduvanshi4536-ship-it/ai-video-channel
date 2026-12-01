@@ -1,0 +1,54 @@
+{
+  "used_topics": [
+    "The Secret Acoustic Engineering of the Great Hall of the People in Beijing",
+    "A Hole Through the Earth",
+    "Antimatter Fireworks in the Atmosphere"
+  ],
+  "videos": [
+    {
+      "job": "20261130-0240",
+      "title": "बीजिंग के ग्रेट हॉल का गुप्त ध्वनिक रहस्य",
+      "kind": "explainer",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "bv5-mmq0RTA"
+        },
+        {
+          "file": "short_2.mp4",
+          "youtube_id": "z9U89o9z6I8"
+        }
+      ]
+    },
+    {
+      "job": "20261201-0306",
+      "title": "Through the Earth: The Ultimate Gravity Ride",
+      "kind": "whatif",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "0yR1D7CTgGg"
+        },
+        {
+          "file": "short_2.mp4",
+          "youtube_id": "SaYG8JkiGg4"
+        }
+      ]
+    },
+    {
+      "job": "20261201-0412",
+      "title": "Antimatter Fireworks: What If 1 kg Annihilates at Sea Level?",
+      "kind": "whatif",
+      "uploads": [
+        {
+          "file": "short_1.mp4",
+          "youtube_id": "bk411ePCAUc"
+        },
+        {
+          "file": "short_2.mp4",
+          "youtube_id": "Vl8d13fu3eU"
+        }
+      ]
+    }
+  ]
+}
