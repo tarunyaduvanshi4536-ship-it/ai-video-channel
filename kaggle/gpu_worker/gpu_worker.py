@@ -1,6 +1,3 @@
-
-
-
 # GPU WORKER: makes one image per scene, uploads each to Drive, then ends (GPU is released).
 # The brain injects JOB_ID, DRIVE_ROOT_ID, DRIVE_TOKEN_JSON above this line before pushing.
 import subprocess, sys, os, traceback
@@ -319,7 +316,7 @@ def generate_images(job, scenes, shard=None):
         pipe.vae.enable_tiling()      # new diffusers: tiling lives on the VAE
     except Exception as e:
         print("vae tiling not enabled:", e, flush=True)
-    negative = "blurry, low quality, deformed, extra fingers, text, watermark, logo, real person, celebrity"
+    negative = "blurry, low quality, deformed, extra fingers, text, watermark, logo, real person, celebrity, flat 2d, anime, sketch, lineart"
     bible = " ".join((job["script"].get("visual_bible") or "").split()[:15])
     for i in todo:
         sc = scenes[i]
