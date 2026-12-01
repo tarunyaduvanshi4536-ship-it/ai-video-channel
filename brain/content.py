@@ -1,3 +1,4 @@
+
 import json, random, time
 
 # Global flag: set True when all LLM providers are quota-exhausted
@@ -136,7 +137,7 @@ def _clean_scenes(raw, title="topic"):
             continue                      # nothing to narrate -> drop the scene
         ip = str(sc.get("image_prompt") or "").strip()
         if not ip:
-            ip = f"Anime style illustration of {title}: {text[:90]}, vibrant colors, cel-shaded"
+            ip = f"3D Pixar-style render of {title}: {text[:90]}, vibrant colors, soft lighting"
             print(f"[warn] scene {n+1} had no image_prompt - built one from its text", flush=True)
         sc["text"], sc["image_prompt"] = text, ip
         sc.setdefault("speaker", "narrator")
@@ -159,7 +160,7 @@ def _ask_json(model, prompt, task=None):
         if task == "topic":
             return {"title": "Fallback Topic", "idea": "A fascinating science question", "kind": "whatif"}
         elif task == "script":
-            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "anime style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
+            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "3D Pixar style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
         elif task == "shorts":
             return {"shorts": [[0, 1, 2]]}
         elif task == "section":
@@ -174,7 +175,7 @@ def _ask_json(model, prompt, task=None):
         if task == "topic":
             return {"title": "Fallback Topic", "idea": "A fascinating science question", "kind": "whatif"}
         elif task == "script":
-            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "anime style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
+            return {"title": "Fallback Short", "description": "Auto-generated", "tags": [], "visual_bible": "3D Pixar style", "shorts": [{"title": "Fallback Short", "summary": "A short science fact"}]}
         elif task == "shorts":
             return {"shorts": [[0, 1, 2]]}
         elif task == "section":
@@ -290,7 +291,7 @@ def write_shorts_only(cfg, topic, model):
                 fallback_scenes.append({
                     "speaker": "narrator",
                     "text": f"Scene {s+1} about {items[j].get('title', 'topic')}.",
-                    "image_prompt": f"Anime style illustration of {items[j].get('title', 'topic')}, scene {s+1}, vibrant colors"
+                    "image_prompt": f"3D Pixar-style render of {items[j].get('title', 'topic')}, scene {s+1}, vibrant colors"
                 })
             groups.append(list(range(len(scenes), len(scenes) + size)))
             scenes += fallback_scenes
@@ -313,8 +314,8 @@ def write_shorts_only(cfg, topic, model):
             "Scenes 2-{size-1}: Build with engaging content, vivid description, or mini-conflict. "
             "Scene {size}: Payoff + brief follow call-to-action (like, follow, comment). "
             "Facts must be accurate. {speaker_rule}\n"
-            "Each scene needs an image_prompt in ENGLISH for an ANIMATION STYLE vertical picture. Rules: "
-            "12-20 words, start with main subject, anime/cel-shaded style, clean lines, vibrant colors. "
+            "Each scene needs an image_prompt in ENGLISH for an 3D ANIMATED vertical picture. Rules: "
+            "12-20 words, start with main subject, 3D Pixar-style animation render, smooth rounded characters, expressive faces, vibrant colors, soft lighting. "
             "Describe concrete character pose/action with specific animation details (expressions, motion lines, effects). "
             "No abstract words, no text in image, no real/famous people, no logos. "
             "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
@@ -335,7 +336,7 @@ def write_shorts_only(cfg, topic, model):
                 fallback_scenes.append({
                     "speaker": "narrator",
                     "text": f"Scene {s+1} about {it.get('title', 'topic')}.",
-                    "image_prompt": f"Anime style illustration of {it.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                    "image_prompt": f"3D Pixar-style render of {it.get('title', 'topic')}, scene {s+1}, vibrant colors"
                 })
             got = fallback_scenes
         groups.append(list(range(len(scenes), len(scenes) + len(got))))
@@ -400,7 +401,7 @@ def write_script(cfg, topic, model):
                 fallback_scenes.append({
                     "speaker": "narrator",
                     "text": f"Scene {s+1} of {sec.get('title', 'section')}.",
-                    "image_prompt": f"Anime style illustration of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                    "image_prompt": f"3D Pixar-style render of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
                 })
             scenes += fallback_scenes
             print(f"[script] section {j + 1}/{k}: {cnt} fallback scenes", flush=True)
@@ -427,8 +428,8 @@ def write_script(cfg, topic, model):
             f"Each scene is about {words} words (1-3 sentences). {extra}"
             f"The story so far ends with: {tail}\\n"
             f"Facts must be accurate. {speaker_rule}\\n"
-            "Each scene needs an image_prompt in ENGLISH for an ANIMATION STYLE picture. Rules: "
-            "12-20 words, start with main subject, anime/cel-shaded style, clean lines, vibrant colors. "
+            "Each scene needs an image_prompt in ENGLISH for an 3D ANIMATED picture. Rules: "
+            "12-20 words, start with main subject, 3D Pixar-style animation render, smooth rounded characters, expressive faces, vibrant colors, soft lighting. "
             "Describe concrete character pose/action with specific animation details (expressions, motion lines, effects). "
             "No abstract words, no text in image, no real/famous people, no logos. "
             "Include ONE dynamic animation element per scene (character motion, camera pan, visual effects, pose change). "
@@ -448,7 +449,7 @@ def write_script(cfg, topic, model):
                 fallback_scenes.append({
                     "speaker": "narrator",
                     "text": f"Scene {s+1} of {sec.get('title', 'section')}.",
-                    "image_prompt": f"Anime style illustration of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
+                    "image_prompt": f"3D Pixar-style render of {sec.get('title', 'topic')}, scene {s+1}, vibrant colors"
                 })
             got = fallback_scenes
         scenes += got
