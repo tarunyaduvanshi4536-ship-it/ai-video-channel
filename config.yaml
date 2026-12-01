@@ -1,3 +1,4 @@
+
 channel:
   language: en            # en = English, hi = Hindi
   mode: shorts_only       # shorts_only = ONLY Shorts (no long video);  full = long video + Shorts
@@ -57,7 +58,7 @@ video:
 
 images:                   # made on the Kaggle GPU worker
   model: stabilityai/stable-diffusion-xl-base-1.0
-  style: "anime style, cel-shaded, vibrant colors, expressive characters, clean lines, 2D animation aesthetic"
+  style: "3D Pixar-style animation render, smooth rounded characters, expressive faces, vibrant saturated colors, soft global illumination, octane render"
   steps: 40
   width: 1152             # landscape size (full mode), multiple of 32
   height: 896
