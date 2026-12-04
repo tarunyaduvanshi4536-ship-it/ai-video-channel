@@ -118,9 +118,9 @@ def _parse_json(text):
 
 
 def _post_with_retry(url, headers, body, label):
-    """429/5xx या अस्थायी नेटवर्क एरर पर बैकऑफ़ के साथ POST करता है।"""
+    """429/5xx या अस्थायी नेटवर्क एरर पर तेज़ बैकऑफ़ के साथ POST करता है ताकि अगले मॉडल पर जल्दी स्विच हो सके।"""
     last_err = None
-    for wait in (0, 10, 30, 60):
+    for wait in (0, 6):
         if wait:
             time.sleep(wait)
         try:
@@ -147,7 +147,7 @@ def _discover_gemini_models(api_key):
     global _DISCOVERED_GEMINI
     if _DISCOVERED_GEMINI is not None:
         return _DISCOVERED_GEMINI
-    bad = ("tts", "embedding", "imagen", "veo", "aqa", "robotics", "native-audio", "live", "thinking")
+    bad = ("tts", "embedding", "imagen", "veo", "aqa", "robotics", "native-audio", "live", "thinking", "omni")
     found = []
     try:
         r = requests.get(
@@ -163,9 +163,17 @@ def _discover_gemini_models(api_key):
                 low = name.lower()
                 if "generateContent" in methods and "gemini" in low and not any(b in low for b in bad):
                     found.append(name)
-            found.sort(key=lambda s: ("flash" not in s.lower(), "lite" in s.lower(), s), reverse=False)
-            # सबसे नए flash वर्ज़न ऊपर रखें
-            found.sort(key=lambda s: ("flash" in s.lower(), "lite" not in s.lower(), s), reverse=True)
+
+            def _rank(s):
+                low = s.lower()
+                return (
+                    "preview" in low or "exp" in low,
+                    "flash" not in low,
+                    "lite" in low,
+                    low != "gemini-flash-latest",
+                )
+
+            found.sort(key=_rank)
             if found:
                 print(f"[gemini] API से मिले सक्रिय मॉडल: {found[:6]}")
     except Exception as e:  # noqa
@@ -382,7 +390,7 @@ def _run_manga(task):
     tid = task["id"]
     panels = _prepare_manga_panels(task)
     languages = task.get("languages") or ["hi", "en"]
-    batch_size = int(task.get("panel_batch_size", 8))
+    batch_size = int(task.get("panel_batch_size", 15))
 
     glossary = [
         {
@@ -397,6 +405,8 @@ def _run_manga(task):
     merged_meta = {}
 
     for start in range(0, len(panels), batch_size):
+        if start > 0:
+            time.sleep(4)
         chunk = panels[start:start + batch_size]
         panel_indexes = [p["index"] for p in chunk]
         image_paths = [p["path"] for p in chunk]
