@@ -122,12 +122,14 @@ def start_watchdog(interval=30):
     threading.Thread(target=_watch, daemon=True).start()
 
 
-def run_stage(q, from_status, to_status, fn):
+def run_stage(q, from_status, to_status, fn, predicate=None):
     """from_status वाले हर टास्क पर fn चलाता है। हर टास्क के बाद कतार सेव होती है,
     इसलिए बीच में कट जाए तो अगली बार वहीं से शुरू होता है।"""
     my_run_id = (os.environ.get("RUN_ID") or "").strip()
     for t in q["tasks"]:
         if t["status"] != from_status:
+            continue
+        if predicate is not None and not predicate(t):
             continue
         if my_run_id:
             stop_now, reason = should_stop(my_run_id)

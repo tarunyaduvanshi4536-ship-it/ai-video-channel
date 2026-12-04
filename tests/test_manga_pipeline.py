@@ -75,6 +75,37 @@ class MangaPipelineTests(unittest.TestCase):
             self.assertTrue(updated_q["tasks"][1].get("restarted_from_history"))
             self.assertTrue(script_agent.is_manga_task(updated_q["tasks"][1]))
 
+    def test_mangadex_auto_discovery_and_chapter_download(self):
+        fake_feed = [
+            {"chapter_id": "ch-uuid-1", "chapter_num": 1.0, "chapter_str": "1", "title": "Start"},
+            {"chapter_id": "ch-uuid-2", "chapter_num": 2.0, "chapter_str": "2", "title": "Next"},
+        ]
+        with mock.patch("agents.manga_watcher.load_history", return_value={"series": {}, "last_checked": "2099-01-01"}), \
+             mock.patch("agents.manga_watcher.save_history"), \
+             mock.patch("agents.manga_watcher.list_drive_manga_files", return_value=[]), \
+             mock.patch("agents.manga_watcher.discover_mangadex_trending", return_value=[{"mangadex_id": "mx-1", "title": "Estate Rebirth", "original_language": "ko", "reading_order": "webtoon"}]), \
+             mock.patch("agents.manga_watcher.get_mangadex_chapters", return_value=fake_feed):
+            q = {"tasks": []}
+            updated_q, changed = manga_watcher.sync_and_queue_next(q)
+            self.assertTrue(changed)
+            self.assertEqual(len(updated_q["tasks"]), 1)
+            t = updated_q["tasks"][0]
+            self.assertEqual(t["mangadex_chapter_id"], "ch-uuid-1")
+            self.assertEqual(t["reading_order"], "webtoon")
+            self.assertTrue(script_agent.is_manga_task(t))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            srv_resp = mock.Mock(status_code=200)
+            srv_resp.json.return_value = {
+                "baseUrl": "https://img.example",
+                "chapter": {"hash": "abc", "data": ["01.png"]},
+            }
+            img_resp = mock.Mock(status_code=200, content=b"PNGDATA")
+            with mock.patch("agents.script_agent.requests.get", side_effect=[srv_resp, img_resp]), \
+                 mock.patch("agents.script_agent.time.sleep"):
+                out_dir = script_agent._download_mangadex_chapter("ch-uuid-1", os.path.join(tmp, "raw"))
+                self.assertTrue(os.path.exists(os.path.join(out_dir, "page_0000.png")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,3 +90,12 @@ def upload(path, name=None):
             body = {"name": name, "parents": [secret("DRIVE_ROOT_ID")]}
             _service().files().create(body=body, media_body=media, fields="id").execute()
     _retry(_put)
+
+
+def delete(name):
+    """Drive फ़ोल्डर से नाम के अनुसार फ़ाइल हटाता है (स्पेस बचाने के लिए)।"""
+    fid = _find(name)
+    if not fid:
+        return False
+    _retry(lambda: _service().files().delete(fileId=fid).execute())
+    return True

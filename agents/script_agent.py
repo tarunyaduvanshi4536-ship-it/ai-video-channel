@@ -97,7 +97,7 @@ Rules:
 
 
 def is_manga_task(task):
-    return bool(task.get("manga_file") or task.get("type") == "manga")
+    return bool(task.get("manga_file") or task.get("mangadex_chapter_id") or task.get("type") == "manga")
 
 
 def _parse_json(text):
@@ -309,29 +309,71 @@ def _call_llm(prompt, image_paths=None):
     raise RuntimeError("स्क्रिप्ट नहीं बन सकी: " + " | ".join(errors))
 
 
+def _download_mangadex_chapter(chapter_id, out_dir):
+    """MangaDex@Home API से बिना किसी मैनुअल ड्राइव फ़ाइल के सीधे चैप्टर के पेज डाउनलोड करता है।"""
+    os.makedirs(out_dir, exist_ok=True)
+    headers = {"User-Agent": "ai-video-channel/1.0"}
+    srv_url = f"https://api.mangadex.org/at-home/server/{chapter_id}"
+    r = requests.get(srv_url, headers=headers, timeout=30)
+    r.raise_for_status()
+    payload = r.json()
+    base_url = (payload.get("baseUrl") or "").rstrip("/")
+    ch = payload.get("chapter") or {}
+    ch_hash = ch.get("hash") or ""
+
+    quality = "data"
+    files = ch.get("data") or []
+    if not files:
+        quality = "data-saver"
+        files = ch.get("dataSaver") or []
+    if not base_url or not ch_hash or not files:
+        raise RuntimeError(f"MangaDex चैप्टर {chapter_id} के पेज नहीं मिले")
+
+    for idx, fname in enumerate(files):
+        ext = os.path.splitext(fname)[1].lower() or ".png"
+        dst = os.path.join(out_dir, f"page_{idx:04d}{ext}")
+        if os.path.exists(dst):
+            continue
+        img_url = f"{base_url}/{quality}/{ch_hash}/{fname}"
+        ir = requests.get(img_url, headers=headers, timeout=45)
+        if ir.status_code != 200 and quality == "data" and ch.get("dataSaver"):
+            ds_name = ch["dataSaver"][idx]
+            ir = requests.get(f"{base_url}/data-saver/{ch_hash}/{ds_name}", headers=headers, timeout=45)
+        ir.raise_for_status()
+        with open(dst, "wb") as f:
+            f.write(ir.content)
+        time.sleep(0.2)
+    print(f"[script] MangaDex से {len(files)} पेज डाउनलोड हुए ({chapter_id})")
+    return out_dir
+
+
 def _prepare_manga_panels(task):
-    """Drive से मंगा फ़ाइल उतारकर पैनल्स क्रॉप करता है और {tid}_panels.zip अपलोड करता है।"""
+    """मंगा फ़ाइल (Drive या MangaDex API) से पैनल्स क्रॉप करके {tid}_panels.zip अपलोड करता है।"""
     tid = task["id"]
-    manga_name = task["manga_file"]
-    local_src = manga_name if os.path.exists(manga_name) else os.path.basename(manga_name)
-    if not os.path.exists(local_src):
-        if not drive.download(manga_name, local_src):
-            raise RuntimeError(f"Drive में मंगा फ़ाइल नहीं मिली: {manga_name}")
+    if task.get("mangadex_chapter_id"):
+        local_src = _download_mangadex_chapter(task["mangadex_chapter_id"], f"{tid}_raw_pages")
+    else:
+        manga_name = task["manga_file"]
+        local_src = manga_name if os.path.exists(manga_name) else os.path.basename(manga_name)
+        if not os.path.exists(local_src):
+            if not drive.download(manga_name, local_src):
+                raise RuntimeError(f"Drive में मंगा फ़ाइल नहीं मिली: {manga_name}")
 
     panels_dir = f"{tid}_panels"
     reading_order = task.get("reading_order", "rtl")
     panels = manga_panels.extract_manga_panels(local_src, panels_dir, reading_order=reading_order)
 
-    zip_path = f"{tid}_panels.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in panels:
-            zf.write(p["path"], os.path.basename(p["path"]))
-    drive.upload(zip_path)
-
     manifest_path = f"{tid}_panels.json"
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(panels, f, ensure_ascii=False, indent=2)
-    drive.upload(manifest_path)
+
+    if task.get("use_drive_media", False):
+        zip_path = f"{tid}_panels.zip"
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in panels:
+                zf.write(p["path"], os.path.basename(p["path"]))
+        drive.upload(zip_path)
+        drive.upload(manifest_path)
     return panels
 
 
@@ -397,7 +439,8 @@ def _run_manga(task):
     path = f"{tid}_script.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    drive.upload(path)
+    if task.get("use_drive_media", False):
+        drive.upload(path)
 
 
 def run(task):

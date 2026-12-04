@@ -2,6 +2,7 @@
 Word-by-Word सिंक्ड सबटाइटल्स (.ass) जोड़ता है, और फ़ाइनल MP4 बनाता है।"""
 import json
 import os
+import shutil
 import subprocess
 import zipfile
 
@@ -131,11 +132,13 @@ def _render_panel_clip(panel_img, duration, out_mp4, width, height):
 
 def _unpack_panels(tid):
     panels_dir = f"{tid}_panels"
+    if os.path.isdir(panels_dir) and any(f.endswith(".png") for f in os.listdir(panels_dir)):
+        return panels_dir
     os.makedirs(panels_dir, exist_ok=True)
     zip_name = f"{tid}_panels.zip"
     if not os.path.exists(zip_name):
         if not drive.download(zip_name, zip_name):
-            raise RuntimeError(f"Drive में {zip_name} नहीं मिली")
+            raise RuntimeError(f"लोकल या Drive में {zip_name} नहीं मिली")
     with zipfile.ZipFile(zip_name, "r") as zf:
         zf.extractall(panels_dir)
     return panels_dir
@@ -153,9 +156,9 @@ def _run_manga_edit(task, data):
     for lang in languages:
         timeline_name = f"{tid}_{lang}_timeline.json"
         full_wav = f"{tid}_{lang}_full.wav"
-        if not drive.download(timeline_name, timeline_name):
+        if not os.path.exists(timeline_name) and not drive.download(timeline_name, timeline_name):
             raise RuntimeError(f"टाइमलाइन नहीं मिली: {timeline_name}")
-        if not drive.download(full_wav, full_wav):
+        if not os.path.exists(full_wav) and not drive.download(full_wav, full_wav):
             raise RuntimeError(f"ऑडियो नहीं मिला: {full_wav}")
 
         timeline = json.load(open(timeline_name, encoding="utf-8"))
@@ -205,7 +208,8 @@ def _run_manga_edit(task, data):
             ],
             check=True,
         )
-        drive.upload(out_mp4)
+        if task.get("use_drive_media", False):
+            drive.upload(out_mp4)
         rendered_videos[lang] = out_mp4
         print(f"[edit] भाषा '{lang}' का फ़ाइनल वीडियो तैयार -> {out_mp4}")
 
@@ -213,14 +217,33 @@ def _run_manga_edit(task, data):
         uploaded = youtube_agent.upload_manga_videos(task, data, rendered_videos)
         if uploaded:
             task["youtube_videos"] = uploaded
+            if task.get("use_drive_media", False) and task.get("cleanup_drive_after_youtube", True) and len(uploaded) == len(rendered_videos):
+                try:
+                    for nm in [f"{tid}_panels.zip", f"{tid}_panels.json", f"{tid}_script.json"]:
+                        drive.delete(nm)
+                    for lang, out_mp4 in rendered_videos.items():
+                        for nm in [out_mp4, f"{tid}_{lang}_full.wav", f"{tid}_{lang}_timeline.json"]:
+                            drive.delete(nm)
+                        timeline = json.load(open(f"{tid}_{lang}_timeline.json", encoding="utf-8"))
+                        for entry in timeline.get("panels") or []:
+                            if entry.get("audio"):
+                                drive.delete(entry["audio"])
+                    print(f"[edit] YouTube अपलोड के बाद {tid} की टेम्प ड्राइव फ़ाइलें साफ़ की गईं")
+                except Exception as e:  # noqa
+                    print(f"[edit] चेतावनी: Drive टेम्प फ़ाइल सफ़ाई में त्रुटि ({e})")
 
-    # लोकल टेम्प फ़ाइलें साफ़ करें ताकि Kaggle/क्लाउड डिस्क न भरे
+    # लोकल टेम्प इमेज/ऑडियो/वीडियो फ़ाइलें पूरी तरह साफ़ करें (सिर्फ़ series_history.json सुरक्षित रहेगा)
     if task.get("cleanup_local", True):
+        shutil.rmtree(f"{tid}_raw_pages", ignore_errors=True)
+        shutil.rmtree(f"{tid}_panels", ignore_errors=True)
+        for fname in list(os.listdir(".")):
+            if fname.startswith(f"{tid}_") and fname.endswith((".wav", ".ass", ".txt", ".json")):
+                os.remove(fname)
         for lang, out_mp4 in rendered_videos.items():
-            for p in [f"{tid}_{lang}_silent.mp4", f"{tid}_{lang}_full.wav"]:
+            for p in [f"{tid}_{lang}_silent.mp4"]:
                 if os.path.exists(p):
                     os.remove(p)
-            for fname in os.listdir("."):
+            for fname in list(os.listdir(".")):
                 if fname.startswith(f"{tid}_{lang}_part") and fname.endswith(".mp4"):
                     os.remove(fname)
             if task.get("youtube_videos") and os.path.exists(out_mp4):
@@ -229,8 +252,10 @@ def _run_manga_edit(task, data):
 
 def run(task):
     tid = task["id"]
-    drive.download(f"{tid}_script.json", f"{tid}_script.json")
-    data = json.load(open(f"{tid}_script.json", encoding="utf-8"))
+    script_path = f"{tid}_script.json"
+    if not os.path.exists(script_path):
+        drive.download(script_path, script_path)
+    data = json.load(open(script_path, encoding="utf-8"))
 
     if data.get("type") == "manga" or "scripts" in data:
         _run_manga_edit(task, data)

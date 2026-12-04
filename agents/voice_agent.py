@@ -388,7 +388,8 @@ def _run_manga_voice(task, data):
             panel_arr = np.concatenate(panel_audio_parts)
             panel_wav = f"{tid}_{lang}_panel{p_idx:04d}.wav"
             sf.write(panel_wav, panel_arr, SAMPLE_RATE)
-            drive.upload(panel_wav)
+            if task.get("use_drive_media", False):
+                drive.upload(panel_wav)
 
             panel_meta.append({
                 "panel_index": p_idx,
@@ -407,12 +408,13 @@ def _run_manga_voice(task, data):
         mixed = mix_multilayer_audio(full_voice, sfx_events=sfx_events, bgm_path=bgm_path)
         full_wav = f"{tid}_{lang}_full.wav"
         sf.write(full_wav, mixed, SAMPLE_RATE)
-        drive.upload(full_wav)
 
         timeline_path = f"{tid}_{lang}_timeline.json"
         with open(timeline_path, "w", encoding="utf-8") as f:
             json.dump({"panels": panel_meta, "words": all_words}, f, ensure_ascii=False, indent=2)
-        drive.upload(timeline_path)
+        if task.get("use_drive_media", False):
+            drive.upload(full_wav)
+            drive.upload(timeline_path)
         print(f"[voice] भाषा '{lang}' तैयार -> {full_wav} ({len(all_words)} words)")
 
 
@@ -431,8 +433,10 @@ def run(task):
     import soundfile as sf
 
     tid = task["id"]
-    drive.download(f"{tid}_script.json", f"{tid}_script.json")
-    data = json.load(open(f"{tid}_script.json", encoding="utf-8"))
+    script_path = f"{tid}_script.json"
+    if not os.path.exists(script_path):
+        drive.download(script_path, script_path)
+    data = json.load(open(script_path, encoding="utf-8"))
 
     if data.get("type") == "manga" or "scripts" in data:
         _run_manga_voice(task, data)
