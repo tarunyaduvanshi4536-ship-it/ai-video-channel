@@ -269,10 +269,17 @@ def align_words_proportional(text, arr, offset_sec):
 def extract_line_words(wav_path, text, arr, offset_sec, lang):
     """Whisper के सटीक word timestamps निकालता है, और न मिलने पर proportional alignment देता है।"""
     whisper = _load_whisper()
-    if whisper is not None:
+    if whisper is not None and len(arr) > 0:
         try:
+            # PyAV के metadata_errors से बचने के लिए सीधे 16kHz float32 एरे पास करें
+            n16 = max(1, int(round(len(arr) * 16000 / SAMPLE_RATE)))
+            arr_16k = np.interp(
+                np.linspace(0.0, 1.0, n16, endpoint=False),
+                np.linspace(0.0, 1.0, len(arr), endpoint=False),
+                arr,
+            ).astype(np.float32)
             segs, _ = whisper.transcribe(
-                wav_path,
+                arr_16k,
                 language=lang if lang in ("hi", "en") else None,
                 initial_prompt=text,
                 word_timestamps=True,
