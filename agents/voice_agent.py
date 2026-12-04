@@ -449,6 +449,7 @@ def _run_manga_voice(task, data):
                     continue
                 profile = reg.get(speaker) or reg["NARRATOR"]
                 line_wav = f"{tid}_{lang}_p{p_idx:04d}_l{l_idx:02d}.wav"
+                print(f"[voice] {lang} पैनल {s_idx + 1}/{len(scenes)} | {speaker}: बोल रहा है...", flush=True)
                 arr = _synthesize_line(model, text, profile, emotion=line.get("emotion"))
                 sf.write(line_wav, arr, SAMPLE_RATE)
 
@@ -488,7 +489,7 @@ def _run_manga_voice(task, data):
                 "audio": panel_wav,
             })
             full_voice_parts.append(panel_arr)
-            print(f"[voice] {lang}: पैनल {s_idx + 1}/{len(scenes)} पूरा")
+            print(f"[voice] {lang}: पैनल {s_idx + 1}/{len(scenes)} पूरा", flush=True)
 
         full_voice = np.concatenate(full_voice_parts) if full_voice_parts else np.zeros(SAMPLE_RATE, dtype=np.float32)
         top_mood = max(bgm_mood_counts, key=bgm_mood_counts.get) if bgm_mood_counts else "calm"

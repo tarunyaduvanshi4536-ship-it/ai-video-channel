@@ -166,11 +166,12 @@ def _run_manga_edit(task, data):
         words = timeline.get("words") or []
 
         clip_parts = []
-        for entry in panel_entries:
+        for idx, entry in enumerate(panel_entries, 1):
             p_idx = int(entry["panel_index"])
             panel_img = os.path.join(panels_dir, f"panel_{p_idx:04d}.png")
             if not os.path.exists(panel_img):
                 continue
+            print(f"[edit] {lang}: पैनल {idx}/{len(panel_entries)} वीडियो क्लिप रेंडर हो रहा है...", flush=True)
             part_mp4 = f"{tid}_{lang}_part{p_idx:04d}.mp4"
             _render_panel_clip(panel_img, entry["duration"], part_mp4, width, height)
             clip_parts.append(part_mp4)
