@@ -165,7 +165,7 @@ def _discover_gemini_models(api_key):
     global _DISCOVERED_GEMINI
     if _DISCOVERED_GEMINI is not None:
         return _DISCOVERED_GEMINI
-    bad = ("tts", "embedding", "imagen", "veo", "aqa", "robotics", "native-audio", "live", "thinking", "omni")
+    bad = ("tts", "embedding", "imagen", "veo", "aqa", "robotics", "native-audio", "live", "thinking", "omni", "-image")
     found = []
     try:
         r = requests.get(
@@ -346,10 +346,10 @@ def _try_openrouter(prompt, api_key, image_paths=None):
 
 
 def _provider_order():
-    pref = (secret("SCRIPT_PROVIDER", "auto") or "auto").strip().lower()
-    if pref == "openrouter":
-        return ("openrouter", "gemini")
-    return ("gemini", "openrouter")
+    pref = (secret("SCRIPT_PROVIDER", "openrouter") or "openrouter").strip().lower()
+    if pref == "gemini":
+        return ("gemini", "openrouter")
+    return ("openrouter", "gemini")
 
 
 def _call_llm(prompt, image_paths=None):
@@ -367,6 +367,7 @@ def _call_llm(prompt, image_paths=None):
     errors = []
     for provider in _provider_order():
         if not keys[provider]:
+            print(f"[script] {provider} की Key Colab/Env में सेट नहीं है, स्किप कर रहा हूँ")
             continue
         data, err = runners[provider](prompt, keys[provider], image_paths=image_paths)
         if data is not None:
