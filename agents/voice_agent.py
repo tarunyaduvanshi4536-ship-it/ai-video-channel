@@ -114,7 +114,7 @@ def _load_whisper(force_cpu=False):
             use_cuda = (not force_cpu) and torch.cuda.is_available() and _has_cublas12()
             device = "cuda" if use_cuda else "cpu"
             compute = "float16" if device == "cuda" else "int8"
-            size = secret("WHISPER_MODEL", "small")
+            size = secret("WHISPER_MODEL", "small" if device == "cuda" else "base")
             print(f"[voice] Whisper ({size}, {device}) लोड हो रहा है...")
             _whisper = WhisperModel(size, device=device, compute_type=compute)
         except Exception as e:  # noqa
@@ -488,6 +488,7 @@ def _run_manga_voice(task, data):
                 "audio": panel_wav,
             })
             full_voice_parts.append(panel_arr)
+            print(f"[voice] {lang}: पैनल {s_idx + 1}/{len(scenes)} पूरा")
 
         full_voice = np.concatenate(full_voice_parts) if full_voice_parts else np.zeros(SAMPLE_RATE, dtype=np.float32)
         top_mood = max(bgm_mood_counts, key=bgm_mood_counts.get) if bgm_mood_counts else "calm"
