@@ -27,12 +27,14 @@ _DISCOVERED_GEMINI = None
 _GEMINI_COOLDOWN = {}  # model -> timestamp (429/503 पर 90 सेकंड के लिए स्किप)
 _DISCOVERED_OR_FREE = None
 _OPENROUTER_COOLDOWN = {}
-# पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये 100% फ्री Vision बैकअप मॉडल (NVIDIA सहित) आज़माए जाते हैं।
+_LAST_OR_OK = None
+# पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये 100% फ्री Vision बैकअप मॉडल (NVIDIA/Gemma/Particle) आज़माए जाते हैं।
 OPENROUTER_CANDIDATES = [
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "particle-ai/particle-1:free",
     "nvidia/nemotron-3.5-super-vl:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "qwen/qwen2.5-vl-72b-instruct:free",
-    "google/gemma-3-27b-it:free",
 ]
 RETRYABLE = (429, 500, 502, 503, 504)
 GEMINI_FATAL = (400, 401, 403)
@@ -129,7 +131,7 @@ def _post_with_retry(url, headers, body, label):
         if wait:
             time.sleep(wait)
         try:
-            r = requests.post(url, headers=headers, json=body, timeout=180)
+            r = requests.post(url, headers=headers, json=body, timeout=90)
         except requests.RequestException as e:
             last_err = str(e)
             print(f"[{label}] नेटवर्क एरर: {e}, दोबारा कोशिश...")
@@ -142,8 +144,8 @@ def _post_with_retry(url, headers, body, label):
     return None, last_err
 
 
-def _b64_image(path, max_dim=768, quality=72):
-    """API टोकन और 429 एरर कम करने के लिए पैनल की एक हल्की (768px JPEG) कॉपी भेजता है;
+def _b64_image(path, max_dim=640, quality=65):
+    """API टोकन और 429/422 एरर कम करने के लिए पैनल की एक हल्की (640px JPEG) कॉपी भेजता है;
     वीडियो रेंडरिंग के लिए असली HD PNG फाइल सुरक्षित रहती है।"""
     try:
         from PIL import Image
@@ -286,7 +288,8 @@ def _discover_openrouter_free_vision_models(api_key):
 
 
 def _try_openrouter(prompt, api_key, image_paths=None):
-    """OpenRouter API पर फ्री Vision मॉडल्स (NVIDIA सहित) आज़माता है; सफल होने पर JSON dict लौटाता है।"""
+    """OpenRouter API पर फ्री Vision मॉडल्स (Gemma/Particle/NVIDIA) आज़माता है; सफल होने पर JSON dict लौटाता है।"""
+    global _LAST_OR_OK
     url = "https://openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -308,7 +311,7 @@ def _try_openrouter(prompt, api_key, image_paths=None):
     discovered = _discover_openrouter_free_vision_models(api_key)
     now = time.time()
     names = []
-    for n in ([custom] if custom else []) + discovered + OPENROUTER_CANDIDATES:
+    for n in ([custom] if custom else []) + ([_LAST_OR_OK] if _LAST_OR_OK else []) + discovered + OPENROUTER_CANDIDATES:
         if n and n not in names and _OPENROUTER_COOLDOWN.get(n, 0) <= now:
             names.append(n)
 
@@ -321,25 +324,27 @@ def _try_openrouter(prompt, api_key, image_paths=None):
             r, net_err = _post_with_retry(url, headers, body, f"openrouter:{name}")
             if r is None:
                 last_err = net_err
-                _OPENROUTER_COOLDOWN[name] = time.time() + 90
+                _OPENROUTER_COOLDOWN[name] = time.time() + 60
                 break
-            if r.status_code == 400 and use_json_format:
-                continue  # कुछ मॉडल response_format सपोर्ट नहीं करते
+            if r.status_code in (400, 422) and use_json_format:
+                continue  # कुछ मॉडल response_format सपोर्ट नहीं करते और 400 या 422 देते हैं
             if r.status_code in OPENROUTER_FATAL:
                 return None, f"OpenRouter {r.status_code}: {r.text[:200]}"
-            if r.status_code == 404 or r.status_code in RETRYABLE:
+            if r.status_code in (404, 422) or r.status_code in RETRYABLE:
                 last_err = f"{name} -> HTTP {r.status_code}"
-                _OPENROUTER_COOLDOWN[name] = time.time() + (3600 if r.status_code == 404 else 90)
+                _OPENROUTER_COOLDOWN[name] = time.time() + (3600 if r.status_code in (404, 422) else 60)
                 print(f"[openrouter] मॉडल {name} अभी नहीं चला ({r.status_code}), अगला आज़मा रहा हूँ")
                 break
             try:
                 r.raise_for_status()
                 text = r.json()["choices"][0]["message"]["content"]
                 data = _parse_json(text)
+                _LAST_OR_OK = name
                 print(f"[openrouter] मॉडल {name} इस्तेमाल हुआ")
                 return data, None
             except Exception as e:  # noqa
                 last_err = f"{name} -> {e}"
+                _OPENROUTER_COOLDOWN[name] = time.time() + 60
                 print(f"[openrouter] मॉडल {name} का जवाब सही नहीं था: {e}")
                 break
     return None, last_err
@@ -462,23 +467,34 @@ def _run_manga(task):
     tid = task["id"]
     panels = _prepare_manga_panels(task)
     languages = task.get("languages") or ["hi", "en"]
-    batch_size = int(task.get("panel_batch_size", 15))
+    batch_size = int(task.get("panel_batch_size", 6))
 
-    glossary = [
-        {
-            "name": "NARRATOR",
-            "gender": "male",
-            "voice_instruct": "male, mature adult, warm, clear storytelling voice",
-            "role": "narrator",
-        }
-    ]
-    prev_summary = "Beginning of the chapter."
-    merged_scripts = {lang: [] for lang in languages}
-    merged_meta = {}
+    partial_path = f"{tid}_script_partial.json"
+    if os.path.exists(partial_path):
+        state = json.load(open(partial_path, encoding="utf-8"))
+        glossary = state["glossary"]
+        prev_summary = state["prev_summary"]
+        merged_scripts = state["merged_scripts"]
+        merged_meta = state["merged_meta"]
+        done_until = int(state.get("done_until", 0))
+        print(f"[script] पिछली अधूरी स्क्रिप्ट मिली — पैनल {done_until} से आगे जारी रख रहा हूँ")
+    else:
+        glossary = [
+            {
+                "name": "NARRATOR",
+                "gender": "male",
+                "voice_instruct": "male, mature adult, warm, clear storytelling voice",
+                "role": "narrator",
+            }
+        ]
+        prev_summary = "Beginning of the chapter."
+        merged_scripts = {lang: [] for lang in languages}
+        merged_meta = {}
+        done_until = 0
 
-    for start in range(0, len(panels), batch_size):
-        if start > 0:
-            time.sleep(4)
+    for start in range(done_until, len(panels), batch_size):
+        if start > done_until:
+            time.sleep(8)
         chunk = panels[start:start + batch_size]
         panel_indexes = [p["index"] for p in chunk]
         image_paths = [p["path"] for p in chunk]
@@ -498,6 +514,19 @@ def _run_manga(task):
                 merged_meta[lang] = res["meta"][lang]
             scenes = res.get("scripts", {}).get(lang) or []
             merged_scripts[lang].extend(scenes)
+
+        with open(partial_path, "w", encoding="utf-8") as pf:
+            json.dump(
+                {
+                    "glossary": glossary,
+                    "prev_summary": prev_summary,
+                    "merged_scripts": merged_scripts,
+                    "merged_meta": merged_meta,
+                    "done_until": start + len(chunk),
+                },
+                pf,
+                ensure_ascii=False,
+            )
 
     payload = {
         "type": "manga",
