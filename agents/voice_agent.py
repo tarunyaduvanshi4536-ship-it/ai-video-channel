@@ -1,0 +1,445 @@
+"""वॉइस एजेंट: k2-fsa/OmniVoice (Apache 2.0 फ्री ओपन-सोर्स) से
+नैरेटर + हर कैरेक्टर की अलग रियल-लाइफ़ आवाज़ बनाता है,
+SFX + BGM (Auto-Ducking) के साथ मल्टी-लेयर ऑडियो मिक्स करता है,
+और Word-by-Word टाइमस्टैम्प ({tid}_{lang}_words.json) निकालता है।"""
+import json
+import os
+import re
+
+import numpy as np
+
+from . import drive
+from .common import secret
+
+MODEL_ID = os.environ.get("OMNIVOICE_MODEL", "k2-fsa/OmniVoice")
+SAMPLE_RATE = 24000
+INSTRUCT = os.environ.get("OMNIVOICE_INSTRUCT", "").strip()
+REF_AUDIO_NAME = os.environ.get("OMNIVOICE_REF_AUDIO", "ref.wav")
+
+# नए कैरेक्टर्स के लिए अलग-अलग रियलिस्टिक वॉइस प्रीसेट्स
+VOICE_PRESETS_MALE = [
+    "male, young adult, expressive, natural conversational tone",
+    "male, deep mature voice, calm, authoritative",
+    "male, energetic young voice, sharp, clear",
+    "male, gravelly intense voice, dramatic",
+]
+VOICE_PRESETS_FEMALE = [
+    "female, young adult, warm, natural expressive voice",
+    "female, calm mature voice, clear, gentle",
+    "female, energetic bright voice, crisp",
+    "female, soft emotional voice, intimate",
+]
+
+_model = None
+_whisper = None
+
+
+def _load():
+    global _model
+    if _model is None:
+        import torch
+        from omnivoice import OmniVoice
+
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        dtype = torch.float16 if device.startswith("cuda") else torch.float32
+        print(f"[voice] OmniVoice लोड हो रहा है: {MODEL_ID} ({device})")
+        _model = OmniVoice.from_pretrained(MODEL_ID, device_map=device, dtype=dtype)
+    return _model
+
+
+def _load_whisper():
+    """शब्द-दर-शब्द (word-by-word) सटीक टाइमस्टैम्प के लिए faster-whisper लोड करता है।"""
+    global _whisper
+    if _whisper is False:
+        return None
+    if _whisper is None:
+        try:
+            import torch
+            from faster_whisper import WhisperModel
+
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            compute = "float16" if device == "cuda" else "int8"
+            size = secret("WHISPER_MODEL", "small")
+            print(f"[voice] Whisper ({size}, {device}) लोड हो रहा है...")
+            _whisper = WhisperModel(size, device=device, compute_type=compute)
+        except Exception as e:  # noqa
+            print(f"[voice] faster-whisper उपलब्ध नहीं ({e}), ऊर्जा-आधारित टाइमिंग उपयोग होगी")
+            _whisper = False
+            return None
+    return _whisper
+
+
+def _load_characters_registry():
+    if drive.download("characters.json", "characters.json"):
+        try:
+            return json.load(open("characters.json", encoding="utf-8"))
+        except Exception:  # noqa
+            pass
+    return {
+        "NARRATOR": {
+            "gender": "male",
+            "instruct": "male, mature adult, warm, clear storytelling narrator voice",
+            "ref_audio": "narrator_ref.wav",
+            "ref_text": "narrator_ref.txt",
+        }
+    }
+
+
+def _save_characters_registry(reg):
+    with open("characters.json", "w", encoding="utf-8") as f:
+        json.dump(reg, f, ensure_ascii=False, indent=2)
+    drive.upload("characters.json")
+
+
+def _ensure_character_profiles(reg, script_chars):
+    """स्क्रिप्ट के नए कैरेक्टर्स को characters.json में स्थायी अलग आवाज़ देता है।"""
+    male_idx = sum(1 for c in reg.values() if c.get("gender") == "male")
+    female_idx = sum(1 for c in reg.values() if c.get("gender") == "female")
+    changed = False
+
+    for ch in script_chars or []:
+        name = (ch.get("name") or "").strip().upper()
+        if not name:
+            continue
+        if name not in reg:
+            gender = (ch.get("gender") or "male").lower()
+            if gender == "female":
+                fallback = VOICE_PRESETS_FEMALE[female_idx % len(VOICE_PRESETS_FEMALE)]
+                female_idx += 1
+            else:
+                fallback = VOICE_PRESETS_MALE[male_idx % len(VOICE_PRESETS_MALE)]
+                male_idx += 1
+            slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "char"
+            reg[name] = {
+                "gender": gender,
+                "instruct": (ch.get("voice_instruct") or fallback).strip(),
+                "ref_audio": f"voice_{slug}.wav",
+                "ref_text": f"voice_{slug}.txt",
+            }
+            changed = True
+    return changed
+
+
+def _download_speaker_ref(profile):
+    """अगर Drive में कैरेक्टर की रेफ़रेंस आवाज़ (ref.wav) हो तो Zero-Shot Cloning के लिए लाता है।"""
+    ref_name = profile.get("ref_audio")
+    if ref_name and drive.download(ref_name, ref_name):
+        txt = None
+        txt_name = profile.get("ref_text")
+        if txt_name and drive.download(txt_name, txt_name):
+            txt = open(txt_name, encoding="utf-8").read().strip() or None
+        return ref_name, txt
+    return None, None
+
+
+def _to_mono_float(audio):
+    a = audio[0] if isinstance(audio, (list, tuple)) or getattr(audio, "ndim", 1) > 1 else audio
+    if hasattr(a, "detach"):
+        a = a.detach().cpu().float().numpy()
+    a = np.asarray(a, dtype=np.float32).squeeze()
+    return a
+
+
+def _trim_silence(arr, threshold=0.008, pad_sec=0.06):
+    if arr.size == 0:
+        return arr
+    idx = np.where(np.abs(arr) > threshold)[0]
+    if idx.size == 0:
+        return arr
+    pad = int(pad_sec * SAMPLE_RATE)
+    start = max(0, int(idx[0]) - pad)
+    end = min(arr.size, int(idx[-1]) + pad)
+    return arr[start:end]
+
+
+def _synthesize_line(model, text, profile, emotion=None):
+    ref_audio, ref_text = _download_speaker_ref(profile)
+    instruct = profile.get("instruct") or INSTRUCT
+    if emotion and instruct and emotion.lower() not in instruct.lower():
+        instruct = f"{instruct}, {emotion}"
+
+    kwargs = {"text": text}
+    if ref_audio:
+        kwargs["ref_audio"] = ref_audio
+        if ref_text:
+            kwargs["ref_text"] = ref_text
+    elif instruct:
+        kwargs["instruct"] = instruct
+
+    try:
+        audio = model.generate(**kwargs)
+    except TypeError as e:
+        if "instruct" in kwargs:
+            print(f"[voice] instruct नहीं चला ({e}), बिना उसके बना रहा हूँ")
+            kwargs.pop("instruct")
+            audio = model.generate(**kwargs)
+        else:
+            raise
+    return _trim_silence(_to_mono_float(audio))
+
+
+def _speech_active_window(arr, threshold=0.012):
+    """ऑडियो में असली बोलने की शुरुआत और अंत (सेकंड में) खोजता है।"""
+    dur = len(arr) / SAMPLE_RATE
+    if len(arr) == 0:
+        return 0.0, 0.0
+    win = max(1, int(0.02 * SAMPLE_RATE))
+    rms = np.sqrt(np.convolve(arr ** 2, np.ones(win) / win, mode="same"))
+    active = np.where(rms > threshold)[0]
+    if active.size == 0:
+        return 0.0, dur
+    return float(active[0] / SAMPLE_RATE), float(active[-1] / SAMPLE_RATE)
+
+
+def align_words_proportional(text, arr, offset_sec):
+    """स्क्रिप्ट के शब्दों को बोलने की सक्रिय विंडो में लंबाई के अनुपात से बाँटता है।"""
+    words = [w for w in re.split(r"\s+", (text or "").strip()) if w]
+    if not words:
+        return []
+    start_s, end_s = _speech_active_window(arr)
+    active_dur = max(0.20, end_s - start_s)
+    weights = [max(1, len(re.sub(r"[^\w\u0900-\u097F]", "", w))) for w in words]
+    total_w = sum(weights)
+
+    items = []
+    cur = offset_sec + start_s
+    for w, wt in zip(words, weights):
+        wdur = active_dur * (wt / total_w)
+        items.append({
+            "word": w,
+            "start": round(cur, 3),
+            "end": round(cur + wdur, 3),
+        })
+        cur += wdur
+    return items
+
+
+def extract_line_words(wav_path, text, arr, offset_sec, lang):
+    """Whisper के सटीक word timestamps निकालता है, और न मिलने पर proportional alignment देता है।"""
+    whisper = _load_whisper()
+    if whisper is not None:
+        try:
+            segs, _ = whisper.transcribe(
+                wav_path,
+                language=lang if lang in ("hi", "en") else None,
+                initial_prompt=text,
+                word_timestamps=True,
+                vad_filter=False,
+            )
+            found = []
+            for seg in segs:
+                for w in getattr(seg, "words", None) or []:
+                    word = (w.word or "").strip()
+                    if word:
+                        found.append({
+                            "word": word,
+                            "start": round(offset_sec + float(w.start), 3),
+                            "end": round(offset_sec + float(w.end), 3),
+                        })
+            if found:
+                return found
+        except Exception as e:  # noqa
+            print(f"[voice] Whisper word alignment फेल हुआ, fallback उपयोग हो रहा है: {e}")
+    return align_words_proportional(text, arr, offset_sec)
+
+
+def _read_audio_mono(path):
+    """WAV/MP3 को 24kHz mono float32 में लोड करता है (FFmpeg फ़ॉलबैक सहित)।"""
+    import soundfile as sf
+
+    try:
+        data, sr = sf.read(path, dtype="float32")
+    except Exception:
+        import subprocess
+
+        tmp = path + ".24k.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", path, "-ac", "1", "-ar", str(SAMPLE_RATE), tmp],
+            check=True,
+            capture_output=True,
+        )
+        data, sr = sf.read(tmp, dtype="float32")
+    if data.ndim > 1:
+        data = np.mean(data, axis=1)
+    if sr != SAMPLE_RATE and len(data) > 0:
+        old_x = np.linspace(0, 1, len(data))
+        new_len = int(len(data) * SAMPLE_RATE / sr)
+        data = np.interp(np.linspace(0, 1, new_len), old_x, data).astype(np.float32)
+    return data
+
+
+def mix_multilayer_audio(voice_arr, sfx_events=None, bgm_path=None):
+    """Layer 1 (Voice) + Layer 2 (SFX) + Layer 3 (BGM with Auto-Ducking) मिक्स करता है।"""
+    out = voice_arr.astype(np.float32).copy()
+    n = len(out)
+    if n == 0:
+        return out
+
+    # Layer 2: SFX घटनाएँ सही टाइमस्टैम्प पर जोड़ें
+    for ev in sfx_events or []:
+        sfx_path = ev.get("path")
+        if not sfx_path or not os.path.exists(sfx_path):
+            continue
+        sfx = _read_audio_mono(sfx_path) * 0.45
+        pos = int(ev["start"] * SAMPLE_RATE)
+        if 0 <= pos < n:
+            end = min(n, pos + len(sfx))
+            out[pos:end] += sfx[: end - pos]
+
+    # Layer 3: बैकग्राउंड म्यूज़िक (Auto-Ducking के साथ)
+    if bgm_path and os.path.exists(bgm_path):
+        bgm = _read_audio_mono(bgm_path)
+        if len(bgm) > 0:
+            reps = (n // len(bgm)) + 1
+            bgm_loop = np.tile(bgm, reps)[:n]
+            win = max(1, int(0.15 * SAMPLE_RATE))
+            voice_env = np.sqrt(np.convolve(voice_arr ** 2, np.ones(win) / win, mode="same"))
+            speaking = (voice_env > 0.012).astype(np.float32)
+            # स्मूथ ट्रांज़िशन ताकि म्यूज़िक झटके से न दबे
+            smooth = np.convolve(speaking, np.ones(win * 2) / (win * 2), mode="same")
+            duck_gain = 0.28 - 0.19 * np.clip(smooth, 0.0, 1.0)
+            out += bgm_loop * duck_gain
+
+    # क्लिपिंग रोकने के लिए सुरक्षित नॉर्मलाइज़ेशन
+    peak = float(np.max(np.abs(out))) if n > 0 else 0.0
+    if peak > 0.92:
+        out = out * (0.92 / peak)
+    return out
+
+
+def _resolve_optional_drive_audio(candidates):
+    for name in candidates:
+        if drive.download(name, name):
+            return name
+    return None
+
+
+def _run_manga_voice(task, data):
+    import soundfile as sf
+
+    tid = task["id"]
+    model = _load()
+    reg = _load_characters_registry()
+    if _ensure_character_profiles(reg, data.get("characters")):
+        _save_characters_registry(reg)
+
+    languages = data.get("languages") or ["hi"]
+    line_pause = np.zeros(int(0.32 * SAMPLE_RATE), dtype=np.float32)
+    panel_pause = np.zeros(int(0.45 * SAMPLE_RATE), dtype=np.float32)
+
+    for lang in languages:
+        scenes = data.get("scripts", {}).get(lang) or []
+        if not scenes:
+            continue
+
+        all_words = []
+        panel_meta = []
+        full_voice_parts = []
+        sfx_events = []
+        bgm_mood_counts = {}
+        global_offset = 0.0
+
+        for s_idx, scene in enumerate(scenes):
+            p_idx = int(scene.get("panel_index", s_idx))
+            mood = (scene.get("bgm_mood") or "calm").lower()
+            bgm_mood_counts[mood] = bgm_mood_counts.get(mood, 0) + 1
+            panel_audio_parts = []
+            panel_start = global_offset
+
+            for l_idx, line in enumerate(scene.get("lines") or []):
+                speaker = (line.get("speaker") or "NARRATOR").strip().upper()
+                text = (line.get("text") or "").strip()
+                if not text:
+                    continue
+                profile = reg.get(speaker) or reg["NARRATOR"]
+                line_wav = f"{tid}_{lang}_p{p_idx:04d}_l{l_idx:02d}.wav"
+                arr = _synthesize_line(model, text, profile, emotion=line.get("emotion"))
+                sf.write(line_wav, arr, SAMPLE_RATE)
+
+                sfx_name = line.get("sfx")
+                if sfx_name and str(sfx_name).lower() != "null":
+                    sfx_path = _resolve_optional_drive_audio(
+                        [f"sfx_{sfx_name}.wav", f"sfx_{sfx_name}.mp3", f"{sfx_name}.wav"]
+                    )
+                    if sfx_path:
+                        sfx_events.append({"start": global_offset, "path": sfx_path})
+
+                words = extract_line_words(line_wav, text, arr, global_offset, lang)
+                all_words.extend(words)
+
+                panel_audio_parts.append(arr)
+                panel_audio_parts.append(line_pause)
+                global_offset += (len(arr) + len(line_pause)) / SAMPLE_RATE
+
+            if not panel_audio_parts:
+                panel_audio_parts.append(np.zeros(int(1.5 * SAMPLE_RATE), dtype=np.float32))
+                global_offset += 1.5
+            else:
+                panel_audio_parts.append(panel_pause)
+                global_offset += len(panel_pause) / SAMPLE_RATE
+
+            panel_arr = np.concatenate(panel_audio_parts)
+            panel_wav = f"{tid}_{lang}_panel{p_idx:04d}.wav"
+            sf.write(panel_wav, panel_arr, SAMPLE_RATE)
+            drive.upload(panel_wav)
+
+            panel_meta.append({
+                "panel_index": p_idx,
+                "start": round(panel_start, 3),
+                "end": round(global_offset, 3),
+                "duration": round(len(panel_arr) / SAMPLE_RATE, 3),
+                "audio": panel_wav,
+            })
+            full_voice_parts.append(panel_arr)
+
+        full_voice = np.concatenate(full_voice_parts) if full_voice_parts else np.zeros(SAMPLE_RATE, dtype=np.float32)
+        top_mood = max(bgm_mood_counts, key=bgm_mood_counts.get) if bgm_mood_counts else "calm"
+        bgm_path = _resolve_optional_drive_audio(
+            [f"bgm_{top_mood}.mp3", f"bgm_{top_mood}.wav", "bgm_default.mp3", "bgm_default.wav", "bgm.mp3"]
+        )
+        mixed = mix_multilayer_audio(full_voice, sfx_events=sfx_events, bgm_path=bgm_path)
+        full_wav = f"{tid}_{lang}_full.wav"
+        sf.write(full_wav, mixed, SAMPLE_RATE)
+        drive.upload(full_wav)
+
+        timeline_path = f"{tid}_{lang}_timeline.json"
+        with open(timeline_path, "w", encoding="utf-8") as f:
+            json.dump({"panels": panel_meta, "words": all_words}, f, ensure_ascii=False, indent=2)
+        drive.upload(timeline_path)
+        print(f"[voice] भाषा '{lang}' तैयार -> {full_wav} ({len(all_words)} words)")
+
+
+def _ref():
+    """सामान्य आइडिया टास्क के लिए रेफ़रेंस आवाज़ (अगर Drive में ref.wav हो)।"""
+    if drive.download(REF_AUDIO_NAME, "ref.wav"):
+        text = None
+        if drive.download("ref_text.txt", "ref_text.txt"):
+            text = open("ref_text.txt", encoding="utf-8").read().strip() or None
+        print("[voice] रेफ़रेंस आवाज़ मिली, उसी से क्लोन करूँगा")
+        return "ref.wav", text
+    return None, None
+
+
+def run(task):
+    import soundfile as sf
+
+    tid = task["id"]
+    drive.download(f"{tid}_script.json", f"{tid}_script.json")
+    data = json.load(open(f"{tid}_script.json", encoding="utf-8"))
+
+    if data.get("type") == "manga" or "scripts" in data:
+        _run_manga_voice(task, data)
+        return
+
+    scenes = data["scenes"]
+    model = _load()
+    ref_audio, ref_text = _ref()
+    profile = {"instruct": INSTRUCT, "ref_audio": ref_audio, "ref_text": ref_text}
+    for i, sc in enumerate(scenes):
+        out = f"{tid}_scene{i:02d}.wav"
+        if os.path.exists(out) or drive.download(out, out):
+            continue
+        arr = _synthesize_line(model, sc["narration"], profile)
+        sf.write(out, arr, SAMPLE_RATE)
+        print(f"[voice] सीन {i} बना -> {out}")
+        drive.upload(out)

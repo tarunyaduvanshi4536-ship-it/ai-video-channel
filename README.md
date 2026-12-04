@@ -1,143 +1,24 @@
-# YouTube Shorts & Longs Automation
+# AI Video Channel — मंगा से YouTube ऑटोमेशन पाइपलाइन (100% फ्री)
 
-**Daily 3-video pipeline running on Kaggle (free CPU)**  
-Topics: Science, AI, History (mixed)  
-Style: 2D stickman characters in 3D amusement-park world (vertical 9:16)
+यह प्रोजेक्ट **GitHub Actions + Kaggle (फ्री GPU/CPU) + Google Drive + YouTube Data API** से पूरी तरह हैंड्स-फ़्री चलता है—आपको किसी लोकल GPU या पेड Cloud VPS की ज़रूरत नहीं है।
 
----
+## मुख्य फ़ीचर्स
+- **स्मार्ट मंगा पैनल क्रॉपिंग (`agents/manga_panels.py`):** CBZ, ZIP, PDF या इमेज से पैनल्स को सही क्रम (`rtl` / `ltr` / `webtoon`) में बिना सिर या सीन बीच से काटे निकालता है।
+- **विज़न स्क्रिप्टिंग (`agents/script_agent.py`):** Gemini / OpenRouter Vision से **Narrator + हर कैरेक्टर** की अलग स्क्रिप्ट एक साथ **हिंदी और इंग्लिश** (`["hi", "en"]`) में बनाता है।
+- **रियल मल्टी-वॉइस + मल्टी-लेयर ऑडियो (`agents/voice_agent.py`):** **`k2-fsa/OmniVoice`** (Apache 2.0 फ्री ओपन-सोर्स) से हर कैरेक्टर को अलग आवाज़ देता है (`characters.json` में सेव), Optional SFX + BGM (Auto-Ducking) जोड़ता है, और `faster-whisper` से word-by-word टाइमिंग निकालता है।
+- **सेफ़ पैनल वीडियो + Word-by-Word सबटाइटल्स (`agents/edit_agent.py`):** पैनल को ब्लर-बैकग्राउंड में बिना काटे फ़िट करता है और ठीक बोलते वक़्त हर शब्द को हाइलाइट करने वाले `.ass` सबटाइटल्स जोड़ता है।
+- **YouTube ऑटो-अपलोड (`agents/youtube_agent.py`):** एक ही चैनल पर हिंदी और इंग्लिश दोनों वीडियो अपलोड करता है और लोकल टेम्प फ़ाइलें साफ़ कर देता है।
+- **डेली ट्रेंडिंग व न्यू-रिलीज़ वॉचर (`agents/manga_watcher.py`):** एक बार में एक ही मंगा पूरा करता है, `series_history.json` में हिस्ट्री रखता है, AniList से ट्रेंडिंग लिस्ट अपडेट करता है, और नई बुक/चैप्टर आते ही अपने-आप फिर से शुरू करता है।
 
-## What runs daily
+## सेटअप कैसे करें (कदम-दर-कदम)
 
-| Video | Type | Length | Topics |
-|-------|------|--------|--------|
-| 1 | Short | ~60s | Science / AI / History (rotating) |
-| 2 | Short | ~60s | Different topic from #1 |
-| 3 | Long | ≤15 min | Deep-dive on one topic |
-
-All generated automatically at **07:00 IST** via GitHub Actions → Kaggle.
-
----
-
-## Architecture
-
-```
-GitHub Actions (cron 07:00 IST)
-    │
-    ▼
-Kaggle CPU Notebook (free, 30h/mo)
-    │
-    ├──► FreeLLMAPI (GitHub repo, runs inside Kaggle)
-    │       ├──► Script generation (Gemini / OpenRouter)
-    │       └──► Topic selection
-    │
-    ├──► Image generation (SDXL via FreeLLMAPI providers)
-    │       └──► Stickman + 3D park style prompts
-    │
-    ├──► TTS (Edge TTS / Kokoro via FreeLLMAPI)
-    │       └──► English, 20% faster
-    │
-    ├──► Video assembly (MoviePy / FFmpeg)
-    │       └──► Captions ON (word-by-word, yellow highlights)
-    │
-    └──► Upload to YouTube (OAuth token)
-```
-
----
-
-## Required GitHub Secrets
-
-| Secret | Source |
-|--------|--------|
-| `GEMINI_API_KEY` | Google AI Studio |
-| `OPENROUTER_API_KEY` | OpenRouter |
-| `FREE_LLM_API_KEY` | Your FreeLLMAPI instance |
-| `YOUTUBE_CLIENT_ID` | Google Cloud Console |
-| `YOUTUBE_CLIENT_SECRET` | Google Cloud Console |
-| `YOUTUBE_REFRESH_TOKEN` | OAuth playground |
-| `KAGGLE_USERNAME` | Kaggle account |
-| `KAGGLE_KEY` | Kaggle API token |
-
----
-
-## Local development
-
-```bash
-# Install FreeLLMAPI (for local testing)
-git clone https://github.com/your-org/FreeLLMAPI
-cd FreeLLMAPI
-pip install -r requirements.txt
-python -m freel_lm_api --host 0.0.0.0 --port 8000
-```
-
----
-
-## Project structure
-
-```
-.
-├── .github/
-│   └── workflows/
-│       └── daily-video.yml          # GitHub Actions cron
-├── kaggle/
-│   ├── main.ipynb                   # Entry point (runs on Kaggle)
-│   ├── pipeline/
-│   │   ├── __init__.py
-│   │   ├── topic_selector.py        # Picks 3 topics daily
-│   │   ├── script_writer.py         # Calls FreeLLMAPI for scripts
-│   │   ├── prompt_builder.py        # Builds image prompts from scripts
-│   │   ├── image_gen.py             # Calls FreeLLMAPI for images
-│   │   ├── tts_gen.py               # Calls FreeLLMAPI for audio
-│   │   ├── video_assemble.py        # MoviePy + captions
-│   │   └── youtube_upload.py        # YouTube Data API v3
-│   ├── config/
-│   │   ├── style_prompt.yaml        # Visual style (from Gemini analysis)
-│   │   ├── topics.yaml              # Topic pools & weights
-│   │   └── voice.yaml               # TTS settings
-│   └── requirements.txt
-├── freel_lm_api/                    # Submodule (FreeLLMAPI)
-└── SETUP.md                         # Step-by-step setup guide
-```
-
----
-
-## Visual style (from reference video)
-
-**Style prompt** (appended to every image prompt):
-```
-stylized 3D amusement park environment, bright vivid colors, clean game-engine textures, 2D flat white oval-head stick-limb cartoon character with bold black outlines, expressive face, dynamic camera angle, crisp shadows, vertical 9:16 framing, playful cartoon physics aesthetic
-```
-
-**Negative prompt:**
-```
-photorealistic, 3D realistic human skin, gritty textures, dark horror, blurry bokeh, anime, complex text, watermarks, low resolution, messy anatomy
-```
-
-**Key traits:**
-- Vertical 9:16 (Shorts format)
-- 2D white oval-head stickman characters, bold black outlines
-- 3D low-poly amusement park backgrounds
-- High-saturation primary colors (day) / neon glows (night)
-- Fast cuts: 1.5–4s per shot
-- Word-by-word captions, bottom-center, yellow highlights
-- Dynamic camera: pans, orbits, dramatic angles
-
----
-
-## Quick start
-
-1. Fork this repo
-2. Add all **GitHub Secrets** above
-2. Enable GitHub Actions
-3. Run workflow manually once to test
-4. Check Kaggle for notebook execution logs
-5. Videos appear on your YouTube channel daily at ~07:15 IST
-
----
-
-## Customization
-
-- **Topics**: Edit `kaggle/config/topics.yaml`
-- **Visual style**: Edit `kaggle/config/style_prompt.yaml`
-- **Voice/speed**: Edit `kaggle/config/voice.yaml`
-- **Schedule**: Edit `.github/workflows/daily-video.yml` cron
-- **Video lengths**: Edit `topic_selector.py` constants
+1. **GitHub पर प्राइवेट रिपॉज़िटरी बनाएँ:** इस फ़ोल्डर की सारी फ़ाइलें सीधे GitHub Desktop से अपनी प्राइवेट रिपॉज़िटरी में Push करें।
+2. **GitHub Secrets जाँचें (`Settings -> Secrets and variables -> Actions`):**
+   - `KAGGLE_USERNAME` और `KAGGLE_API_TOKEN` (या `KAGGLE_KEY`)
+   - `DRIVE_TOKEN_JSON` और `DRIVE_ROOT_ID`
+   - `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, और/या `LLM_API_KEY` + `LLM_BASE_URL`
+   - `YOUTUBE_TOKEN_JSON` (YouTube अपलोड के लिए) और वैकल्पिक `YOUTUBE_PRIVACY` (`private`, `unlisted`, या `public`)
+3. **Google Drive में फ़ाइलें डालें (`DRIVE_ROOT_ID` फ़ोल्डर में):**
+   - अपनी मंगा फ़ाइलें (जैसे `chapter1.cbz`, `chapter2.cbz`, या `.pdf`) अपलोड करें।
+   - (वैकल्पिक) असली जैसी वॉइस क्लोनिंग के लिए `narrator_ref.wav` / `voice_hero.wav` और बैकग्राउंड म्यूज़िक के लिए `bgm_tense.mp3` / `bgm_default.mp3` डाल सकते हैं।
+4. **चलाएँ:** GitHub Actions टैब में **Run workflow** दबाएँ—इसके बाद यह रोज़ सुबह 07:00 IST और शाम 19:00 IST अपने-आप चलता रहेगा।

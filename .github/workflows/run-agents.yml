@@ -1,0 +1,57 @@
+name: Run Manga & Video Agents
+
+on:
+  schedule:
+    - cron: '30 1 * * *'    # रोज़ 07:00 IST (नए चैप्टर/बुक चेक + ऑटो रन)
+    - cron: '30 13 * * *'   # रोज़ 19:00 IST (अतिरिक्त डेली रोटेशन स्लॉट)
+  workflow_dispatch:
+
+concurrency:
+  group: manga-youtube-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      DRIVE_TOKEN_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+      DRIVE_ROOT_ID: ${{ secrets.DRIVE_ROOT_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      YOUTUBE_PRIVACY: ${{ secrets.YOUTUBE_PRIVACY }}
+      GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+      OPENROUTER_MODEL: ${{ secrets.OPENROUTER_MODEL }}
+      SCRIPT_PROVIDER: ${{ secrets.SCRIPT_PROVIDER }}
+      WHISPER_MODEL: ${{ secrets.WHISPER_MODEL }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -U -r requirements.txt --quiet
+      - name: Kaggle चाबी का सही नाम चुनना
+        env:
+          K_TOK: ${{ secrets.KAGGLE_API_TOKEN }}
+          K_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          K="${K_TOK:-$K_KEY}"
+          if [[ "$K" == KGAT_* ]]; then
+            echo "KAGGLE_API_TOKEN=$K" >> "$GITHUB_ENV"
+          else
+            echo "KAGGLE_KEY=$K" >> "$GITHUB_ENV"
+          fi
+      - name: Run until queue is empty
+        run: python scripts/orchestrate.py
+      - name: Stop Kaggle if GitHub stops or fails
+        if: cancelled() || failure()
+        run: python scripts/orchestrate.py --stop

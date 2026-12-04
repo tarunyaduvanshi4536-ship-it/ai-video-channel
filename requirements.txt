@@ -1,0 +1,7 @@
+kaggle
+google-api-python-client
+google-auth
+requests
+six
+pillow
+numpy

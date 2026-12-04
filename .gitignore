@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+build/
+kaggle_logs/
+.env
+*.wav
+*.mp3
+*.mp4
+*.ass
+*.zip
+!*_template.zip
+*_panels/
+_pages/
+drive_queue.json
+_run_control_local.json
+_watchdog_control.json
