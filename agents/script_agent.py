@@ -1,6 +1,7 @@
 """स्क्रिप्ट एजेंट: सामान्य आइडिया और मंगा पेजेज़ (Vision LLM) दोनों के लिए
 सीन-वार, मल्टी-कैरेक्टर + नैरेटर स्क्रिप्ट (हिंदी/इंग्लिश) बनाता है।"""
 import base64
+import io
 import json
 import os
 import re
@@ -23,9 +24,12 @@ GEMINI_CANDIDATES = [
     "gemini-2.5-pro",
 ]
 _DISCOVERED_GEMINI = None
+_GEMINI_COOLDOWN = {}  # model -> timestamp (429/503 पर 90 सेकंड के लिए स्किप)
 # पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये बैकअप मॉडल आज़माए जाते हैं।
 OPENROUTER_CANDIDATES = [
     "google/gemini-2.5-flash",
+    "qwen/qwen2.5-vl-72b-instruct:free",
+    "google/gemma-3-27b-it:free",
     "openai/gpt-4o-mini",
     "openrouter/auto",
 ]
@@ -137,9 +141,22 @@ def _post_with_retry(url, headers, body, label):
     return None, last_err
 
 
-def _b64_image(path):
-    with open(path, "rb") as f:
-        return base64.b64encode(f.read()).decode("ascii")
+def _b64_image(path, max_dim=768, quality=72):
+    """API टोकन और 429 एरर कम करने के लिए पैनल की एक हल्की (768px JPEG) कॉपी भेजता है;
+    वीडियो रेंडरिंग के लिए असली HD PNG फाइल सुरक्षित रहती है।"""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            if max(img.size) > max_dim:
+                img.thumbnail((max_dim, max_dim), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
+    except Exception:  # noqa
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode("ascii"), "image/png"
 
 
 def _discover_gemini_models(api_key):
@@ -186,7 +203,8 @@ def _try_gemini(prompt, api_key, image_paths=None):
     """Gemini API पर उपलब्ध मॉडल आज़माता है (टेक्स्ट या विज़न); सफल होने पर JSON dict लौटाता है।"""
     parts = []
     for p in image_paths or []:
-        parts.append({"inline_data": {"mime_type": "image/png", "data": _b64_image(p)}})
+        b64, mime = _b64_image(p)
+        parts.append({"inline_data": {"mime_type": mime, "data": b64}})
     parts.append({"text": prompt})
     body = {
         "contents": [{"parts": parts}],
@@ -194,9 +212,10 @@ def _try_gemini(prompt, api_key, image_paths=None):
     }
     custom = (secret("GEMINI_MODEL") or "").strip()
     discovered = _discover_gemini_models(api_key)
+    now = time.time()
     names = []
     for n in ([custom] if custom else []) + discovered + GEMINI_CANDIDATES:
-        if n and n not in names:
+        if n and n not in names and _GEMINI_COOLDOWN.get(n, 0) <= now:
             names.append(n)
     last_err = "कोई Gemini मॉडल नहीं चला"
     for name in names:
@@ -204,11 +223,13 @@ def _try_gemini(prompt, api_key, image_paths=None):
         r, net_err = _post_with_retry(url, {"x-goog-api-key": api_key}, body, f"gemini:{name}")
         if r is None:
             last_err = net_err
+            _GEMINI_COOLDOWN[name] = time.time() + 90
             continue
         if r.status_code in GEMINI_FATAL:
             return None, f"Gemini {r.status_code}: {r.text[:200]}"
         if r.status_code == 404 or r.status_code in RETRYABLE:
             last_err = f"{name} -> HTTP {r.status_code}"
+            _GEMINI_COOLDOWN[name] = time.time() + (3600 if r.status_code == 404 else 90)
             print(f"[gemini] मॉडल {name} अभी नहीं चला ({r.status_code}), अगला आज़मा रहा हूँ")
             continue
         try:
@@ -234,9 +255,10 @@ def _try_openrouter(prompt, api_key, image_paths=None):
     if image_paths:
         content = [{"type": "text", "text": prompt}]
         for p in image_paths:
+            b64, mime = _b64_image(p)
             content.append({
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{_b64_image(p)}"},
+                "image_url": {"url": f"data:{mime};base64,{b64}"},
             })
     else:
         content = prompt
