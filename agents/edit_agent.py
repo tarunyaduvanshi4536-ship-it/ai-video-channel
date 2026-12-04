@@ -220,9 +220,11 @@ def _run_manga_edit(task, data):
             for p in [f"{tid}_{lang}_silent.mp4", f"{tid}_{lang}_full.wav"]:
                 if os.path.exists(p):
                     os.remove(p)
-            if uploaded_ok := bool(task.get("youtube_videos")):
-                if os.path.exists(out_mp4):
-                    os.remove(out_mp4)
+            for fname in os.listdir("."):
+                if fname.startswith(f"{tid}_{lang}_part") and fname.endswith(".mp4"):
+                    os.remove(fname)
+            if task.get("youtube_videos") and os.path.exists(out_mp4):
+                os.remove(out_mp4)
 
 
 def run(task):

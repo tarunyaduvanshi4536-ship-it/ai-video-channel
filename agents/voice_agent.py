@@ -32,6 +32,7 @@ VOICE_PRESETS_FEMALE = [
 
 _model = None
 _whisper = None
+_ref_cache = {}
 
 
 def _load():
@@ -123,12 +124,18 @@ def _ensure_character_profiles(reg, script_chars):
 def _download_speaker_ref(profile):
     """अगर Drive में कैरेक्टर की रेफ़रेंस आवाज़ (ref.wav) हो तो Zero-Shot Cloning के लिए लाता है।"""
     ref_name = profile.get("ref_audio")
-    if ref_name and drive.download(ref_name, ref_name):
+    if not ref_name:
+        return None, None
+    if ref_name in _ref_cache:
+        return _ref_cache[ref_name]
+    if os.path.exists(ref_name) or drive.download(ref_name, ref_name):
         txt = None
         txt_name = profile.get("ref_text")
-        if txt_name and drive.download(txt_name, txt_name):
+        if txt_name and (os.path.exists(txt_name) or drive.download(txt_name, txt_name)):
             txt = open(txt_name, encoding="utf-8").read().strip() or None
-        return ref_name, txt
+        _ref_cache[ref_name] = (ref_name, txt)
+        return _ref_cache[ref_name]
+    _ref_cache[ref_name] = (None, None)
     return None, None
 
 
