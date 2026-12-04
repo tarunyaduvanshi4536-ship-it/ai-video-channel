@@ -465,6 +465,17 @@ def _merge_characters(existing, incoming):
 
 def _run_manga(task):
     tid = task["id"]
+    script_out = f"{tid}_script.json"
+    panels_dir = f"{tid}_panels"
+    if (
+        not task.get("force_rescript")
+        and os.path.exists(script_out)
+        and os.path.isdir(panels_dir)
+        and any(f.endswith(".png") for f in os.listdir(panels_dir))
+    ):
+        print(f"[script] पहले से बनी {script_out} और पैनल्स मिले, स्क्रिप्ट दोबारा नहीं बनाऊँगा")
+        return
+
     panels = _prepare_manga_panels(task)
     languages = task.get("languages") or ["hi", "en"]
     batch_size = int(task.get("panel_batch_size", 6))
@@ -483,7 +494,7 @@ def _run_manga(task):
             {
                 "name": "NARRATOR",
                 "gender": "male",
-                "voice_instruct": "male, mature adult, warm, clear storytelling voice",
+                "voice_instruct": "male, middle-aged, low pitch",
                 "role": "narrator",
             }
         ]

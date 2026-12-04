@@ -16,19 +16,62 @@ SAMPLE_RATE = 24000
 INSTRUCT = os.environ.get("OMNIVOICE_INSTRUCT", "").strip()
 REF_AUDIO_NAME = os.environ.get("OMNIVOICE_REF_AUDIO", "ref.wav")
 
-# नए कैरेक्टर्स के लिए अलग-अलग रियलिस्टिक वॉइस प्रीसेट्स
+# OmniVoice के आधिकारिक मान्य English instruct टैग्स
+VALID_OMNIVOICE_TAGS = {
+    "male", "female",
+    "child", "teenager", "young adult", "middle-aged", "elderly",
+    "very low pitch", "low pitch", "moderate pitch", "high pitch", "very high pitch",
+    "whisper",
+    "american accent", "australian accent", "british accent", "canadian accent",
+    "chinese accent", "indian accent", "japanese accent", "korean accent",
+    "portuguese accent", "russian accent",
+}
+EMOTION_TO_TAG = {
+    "whisper": "whisper",
+    "angry": "high pitch",
+    "excited": "high pitch",
+    "dramatic": "high pitch",
+    "sad": "low pitch",
+    "calm": "low pitch",
+    "tense": "low pitch",
+}
+
+# नए कैरेक्टर्स के लिए अलग-अलग रियलिस्टिक वॉइस प्रीसेट्स (सिर्फ़ मान्य टैग्स)
 VOICE_PRESETS_MALE = [
-    "male, young adult, expressive, natural conversational tone",
-    "male, deep mature voice, calm, authoritative",
-    "male, energetic young voice, sharp, clear",
-    "male, gravelly intense voice, dramatic",
+    "male, young adult, moderate pitch",
+    "male, middle-aged, low pitch",
+    "male, teenager, high pitch",
+    "male, young adult, very low pitch",
 ]
 VOICE_PRESETS_FEMALE = [
-    "female, young adult, warm, natural expressive voice",
-    "female, calm mature voice, clear, gentle",
-    "female, energetic bright voice, crisp",
-    "female, soft emotional voice, intimate",
+    "female, young adult, moderate pitch",
+    "female, middle-aged, low pitch",
+    "female, teenager, high pitch",
+    "female, young adult, high pitch",
 ]
+
+
+def _sanitize_instruct(raw, gender="male", emotion=None):
+    """OmniVoice के केवल मान्य टैग्स ही रखता है ताकि अमान्य शब्द पर एरर न आए।"""
+    items = []
+    for part in str(raw or "").split(","):
+        p = part.strip().lower()
+        if p == "mature adult":
+            p = "middle-aged"
+        if p in VALID_OMNIVOICE_TAGS and p not in items:
+            items.append(p)
+    if not any(g in items for g in ("male", "female")):
+        items.insert(0, "female" if (gender or "").lower() == "female" else "male")
+    if not any(a in items for a in ("child", "teenager", "young adult", "middle-aged", "elderly")):
+        items.append("young adult")
+
+    emo_tag = EMOTION_TO_TAG.get((emotion or "").strip().lower())
+    if emo_tag:
+        items = [x for x in items if "pitch" not in x and x != "whisper"]
+        items.append(emo_tag)
+    elif not any("pitch" in x or x == "whisper" for x in items):
+        items.append("moderate pitch")
+    return ", ".join(items)
 
 _model = None
 _whisper = None
@@ -73,13 +116,16 @@ def _load_whisper():
 def _load_characters_registry():
     if drive.download("characters.json", "characters.json"):
         try:
-            return json.load(open("characters.json", encoding="utf-8"))
+            reg = json.load(open("characters.json", encoding="utf-8"))
+            for prof in reg.values():
+                prof["instruct"] = _sanitize_instruct(prof.get("instruct"), prof.get("gender", "male"))
+            return reg
         except Exception:  # noqa
             pass
     return {
         "NARRATOR": {
             "gender": "male",
-            "instruct": "male, mature adult, warm, clear storytelling narrator voice",
+            "instruct": "male, middle-aged, low pitch",
             "ref_audio": "narrator_ref.wav",
             "ref_text": "narrator_ref.txt",
         }
@@ -113,7 +159,7 @@ def _ensure_character_profiles(reg, script_chars):
             slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "char"
             reg[name] = {
                 "gender": gender,
-                "instruct": (ch.get("voice_instruct") or fallback).strip(),
+                "instruct": _sanitize_instruct(ch.get("voice_instruct") or fallback, gender),
                 "ref_audio": f"voice_{slug}.wav",
                 "ref_text": f"voice_{slug}.txt",
             }
@@ -161,9 +207,8 @@ def _trim_silence(arr, threshold=0.008, pad_sec=0.06):
 
 def _synthesize_line(model, text, profile, emotion=None):
     ref_audio, ref_text = _download_speaker_ref(profile)
-    instruct = profile.get("instruct") or INSTRUCT
-    if emotion and instruct and emotion.lower() not in instruct.lower():
-        instruct = f"{instruct}, {emotion}"
+    raw_instruct = profile.get("instruct") or INSTRUCT
+    instruct = _sanitize_instruct(raw_instruct, profile.get("gender", "male"), emotion=emotion)
 
     kwargs = {"text": text}
     if ref_audio:
@@ -175,7 +220,7 @@ def _synthesize_line(model, text, profile, emotion=None):
 
     try:
         audio = model.generate(**kwargs)
-    except TypeError as e:
+    except (TypeError, ValueError) as e:
         if "instruct" in kwargs:
             print(f"[voice] instruct नहीं चला ({e}), बिना उसके बना रहा हूँ")
             kwargs.pop("instruct")
