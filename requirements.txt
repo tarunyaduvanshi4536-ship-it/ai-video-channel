@@ -1,7 +1,10 @@
-kaggle
 google-api-python-client
 google-auth
 requests
-six
-pillow
+omnivoice
+soundfile
 numpy
+pillow
+opencv-python-headless
+pymupdf
+faster-whisper

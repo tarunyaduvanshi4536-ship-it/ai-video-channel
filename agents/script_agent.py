@@ -12,12 +12,17 @@ import requests
 from . import drive, manga_panels
 from .common import secret
 
-# पहले GEMINI_MODEL (अगर सेट हो), फिर ये नाम नए से पुराने तक; जिस पर 404 आए उसे छोड़ देते हैं।
+# पहले GEMINI_MODEL (अगर सेट हो), फिर लाइव API से मिले सक्रिय मॉडल + यह फ़ॉलबैक सूची।
 GEMINI_CANDIDATES = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
-    "gemini-2.0-flash",
 ]
+_DISCOVERED_GEMINI = None
 # पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये बैकअप मॉडल आज़माए जाते हैं।
 OPENROUTER_CANDIDATES = [
     "google/gemini-2.5-flash",
@@ -137,6 +142,38 @@ def _b64_image(path):
         return base64.b64encode(f.read()).decode("ascii")
 
 
+def _discover_gemini_models(api_key):
+    """Gemini API से वर्तमान सक्रिय generateContent मॉडलों की सूची खुद निकालता है (404 से बचाव)।"""
+    global _DISCOVERED_GEMINI
+    if _DISCOVERED_GEMINI is not None:
+        return _DISCOVERED_GEMINI
+    bad = ("tts", "embedding", "imagen", "veo", "aqa", "robotics", "native-audio", "live", "thinking")
+    found = []
+    try:
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key},
+            params={"pageSize": 100},
+            timeout=20,
+        )
+        if r.status_code == 200:
+            for m in r.json().get("models", []):
+                methods = m.get("supportedGenerationMethods") or []
+                name = (m.get("name") or "").replace("models/", "").strip()
+                low = name.lower()
+                if "generateContent" in methods and "gemini" in low and not any(b in low for b in bad):
+                    found.append(name)
+            found.sort(key=lambda s: ("flash" not in s.lower(), "lite" in s.lower(), s), reverse=False)
+            # सबसे नए flash वर्ज़न ऊपर रखें
+            found.sort(key=lambda s: ("flash" in s.lower(), "lite" not in s.lower(), s), reverse=True)
+            if found:
+                print(f"[gemini] API से मिले सक्रिय मॉडल: {found[:6]}")
+    except Exception as e:  # noqa
+        print(f"[gemini] मॉडल सूची नहीं मिली ({e}), फ़ॉलबैक सूची उपयोग होगी")
+    _DISCOVERED_GEMINI = found
+    return found
+
+
 def _try_gemini(prompt, api_key, image_paths=None):
     """Gemini API पर उपलब्ध मॉडल आज़माता है (टेक्स्ट या विज़न); सफल होने पर JSON dict लौटाता है।"""
     parts = []
@@ -148,7 +185,11 @@ def _try_gemini(prompt, api_key, image_paths=None):
         "generationConfig": {"responseMimeType": "application/json"},
     }
     custom = (secret("GEMINI_MODEL") or "").strip()
-    names = ([custom] if custom else []) + GEMINI_CANDIDATES
+    discovered = _discover_gemini_models(api_key)
+    names = []
+    for n in ([custom] if custom else []) + discovered + GEMINI_CANDIDATES:
+        if n and n not in names:
+            names.append(n)
     last_err = "कोई Gemini मॉडल नहीं चला"
     for name in names:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent"
@@ -225,77 +266,25 @@ def _try_openrouter(prompt, api_key, image_paths=None):
     return None, last_err
 
 
-def _try_custom_llm(prompt, api_key, image_paths=None):
-    """LLM_BASE_URL + LLM_API_KEY (OpenAI-compatible API) से स्क्रिप्ट बनाता है।"""
-    base = (secret("LLM_BASE_URL") or "").strip().rstrip("/")
-    if not base:
-        return None, "LLM_BASE_URL खाली है"
-    url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    if image_paths:
-        content = [{"type": "text", "text": prompt}]
-        for p in image_paths:
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{_b64_image(p)}"},
-            })
-    else:
-        content = prompt
-
-    model_name = (secret("LLM_MODEL") or secret("OPENROUTER_MODEL") or "gpt-4o-mini").strip()
-    last_err = f"Custom LLM ({model_name}) नहीं चला"
-    for use_json_format in (True, False):
-        body = {"model": model_name, "messages": [{"role": "user", "content": content}]}
-        if use_json_format:
-            body["response_format"] = {"type": "json_object"}
-        r, net_err = _post_with_retry(url, headers, body, f"custom:{model_name}")
-        if r is None:
-            last_err = net_err
-            break
-        if r.status_code == 400 and use_json_format:
-            continue
-        if r.status_code in OPENROUTER_FATAL:
-            return None, f"Custom LLM {r.status_code}: {r.text[:200]}"
-        if r.status_code == 404 or r.status_code in RETRYABLE:
-            last_err = f"{model_name} -> HTTP {r.status_code}"
-            break
-        try:
-            r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"]
-            data = _parse_json(text)
-            print(f"[custom_llm] मॉडल {model_name} इस्तेमाल हुआ")
-            return data, None
-        except Exception as e:  # noqa
-            last_err = f"{model_name} -> {e}"
-            break
-    return None, last_err
-
-
 def _provider_order():
     pref = (secret("SCRIPT_PROVIDER", "auto") or "auto").strip().lower()
     if pref == "openrouter":
-        return ("openrouter", "gemini", "custom")
-    if pref == "custom":
-        return ("custom", "gemini", "openrouter")
-    return ("gemini", "custom", "openrouter")
+        return ("openrouter", "gemini")
+    return ("gemini", "openrouter")
 
 
 def _call_llm(prompt, image_paths=None):
     keys = {
         "gemini": (secret("GEMINI_API_KEY") or "").strip(),
         "openrouter": (secret("OPENROUTER_API_KEY") or "").strip(),
-        "custom": (secret("LLM_API_KEY") or "").strip(),
     }
     if not any(keys.values()):
         raise RuntimeError(
-            "GEMINI_API_KEY, LLM_API_KEY और OPENROUTER_API_KEY तीनों खाली हैं — "
-            "GitHub Secrets में कम से कम एक जोड़िए।"
+            "GEMINI_API_KEY और OPENROUTER_API_KEY दोनों खाली हैं — "
+            "Colab Secrets में कम से कम एक जोड़िए।"
         )
 
-    runners = {"gemini": _try_gemini, "openrouter": _try_openrouter, "custom": _try_custom_llm}
+    runners = {"gemini": _try_gemini, "openrouter": _try_openrouter}
     errors = []
     for provider in _provider_order():
         if not keys[provider]:
