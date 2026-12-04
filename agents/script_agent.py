@@ -25,13 +25,14 @@ GEMINI_CANDIDATES = [
 ]
 _DISCOVERED_GEMINI = None
 _GEMINI_COOLDOWN = {}  # model -> timestamp (429/503 पर 90 सेकंड के लिए स्किप)
-# पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये बैकअप मॉडल आज़माए जाते हैं।
+_DISCOVERED_OR_FREE = None
+_OPENROUTER_COOLDOWN = {}
+# पहले OPENROUTER_MODEL (अगर सेट हो), फिर ये 100% फ्री Vision बैकअप मॉडल (NVIDIA सहित) आज़माए जाते हैं।
 OPENROUTER_CANDIDATES = [
-    "google/gemini-2.5-flash",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "qwen/qwen2.5-vl-72b-instruct:free",
     "google/gemma-3-27b-it:free",
-    "openai/gpt-4o-mini",
-    "openrouter/auto",
 ]
 RETRYABLE = (429, 500, 502, 503, 504)
 GEMINI_FATAL = (400, 401, 403)
@@ -244,8 +245,48 @@ def _try_gemini(prompt, api_key, image_paths=None):
     return None, last_err
 
 
+def _discover_openrouter_free_vision_models(api_key):
+    """OpenRouter से वर्तमान सक्रिय 100% फ्री (:free) Vision मॉडल्स (NVIDIA/Qwen/Gemma) खुद खोजता है।"""
+    global _DISCOVERED_OR_FREE
+    if _DISCOVERED_OR_FREE is not None:
+        return _DISCOVERED_OR_FREE
+    found = []
+    try:
+        r = requests.get(
+            "https://openrouter.ai/api/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=20,
+        )
+        if r.status_code == 200:
+            for m in r.json().get("data", []):
+                mid = (m.get("id") or "").strip()
+                if not mid.endswith(":free"):
+                    continue
+                arch = m.get("architecture") or {}
+                in_mods = [str(x).lower() for x in (arch.get("input_modalities") or [])]
+                if "image" in in_mods or "vl" in mid.lower() or "vision" in mid.lower():
+                    found.append(mid)
+
+            def _rank(s):
+                low = s.lower()
+                return (
+                    "nvidia" not in low,
+                    "qwen" not in low,
+                    "gemma" not in low,
+                    low,
+                )
+
+            found.sort(key=_rank)
+            if found:
+                print(f"[openrouter] मिले लाइव :free Vision मॉडल: {found[:6]}")
+    except Exception as e:  # noqa
+        print(f"[openrouter] फ्री मॉडल सूची नहीं मिली ({e}), डिफ़ॉल्ट सूची उपयोग होगी")
+    _DISCOVERED_OR_FREE = found
+    return found
+
+
 def _try_openrouter(prompt, api_key, image_paths=None):
-    """OpenRouter API पर मॉडल आज़माता है (टेक्स्ट या विज़न); सफल होने पर JSON dict लौटाता है।"""
+    """OpenRouter API पर फ्री Vision मॉडल्स (NVIDIA सहित) आज़माता है; सफल होने पर JSON dict लौटाता है।"""
     url = "https://openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -264,7 +305,13 @@ def _try_openrouter(prompt, api_key, image_paths=None):
         content = prompt
 
     custom = (secret("OPENROUTER_MODEL") or "").strip()
-    names = ([custom] if custom else []) + OPENROUTER_CANDIDATES
+    discovered = _discover_openrouter_free_vision_models(api_key)
+    now = time.time()
+    names = []
+    for n in ([custom] if custom else []) + discovered + OPENROUTER_CANDIDATES:
+        if n and n not in names and _OPENROUTER_COOLDOWN.get(n, 0) <= now:
+            names.append(n)
+
     last_err = "कोई OpenRouter मॉडल नहीं चला"
     for name in names:
         for use_json_format in (True, False):
@@ -274,6 +321,7 @@ def _try_openrouter(prompt, api_key, image_paths=None):
             r, net_err = _post_with_retry(url, headers, body, f"openrouter:{name}")
             if r is None:
                 last_err = net_err
+                _OPENROUTER_COOLDOWN[name] = time.time() + 90
                 break
             if r.status_code == 400 and use_json_format:
                 continue  # कुछ मॉडल response_format सपोर्ट नहीं करते
@@ -281,6 +329,7 @@ def _try_openrouter(prompt, api_key, image_paths=None):
                 return None, f"OpenRouter {r.status_code}: {r.text[:200]}"
             if r.status_code == 404 or r.status_code in RETRYABLE:
                 last_err = f"{name} -> HTTP {r.status_code}"
+                _OPENROUTER_COOLDOWN[name] = time.time() + (3600 if r.status_code == 404 else 90)
                 print(f"[openrouter] मॉडल {name} अभी नहीं चला ({r.status_code}), अगला आज़मा रहा हूँ")
                 break
             try:
