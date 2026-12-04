@@ -91,17 +91,28 @@ def _load():
     return _model
 
 
-def _load_whisper():
+def _has_cublas12():
+    try:
+        import ctypes
+
+        ctypes.CDLL("libcublas.so.12")
+        return True
+    except OSError:
+        return False
+
+
+def _load_whisper(force_cpu=False):
     """शब्द-दर-शब्द (word-by-word) सटीक टाइमस्टैम्प के लिए faster-whisper लोड करता है।"""
     global _whisper
     if _whisper is False:
         return None
-    if _whisper is None:
+    if _whisper is None or force_cpu:
         try:
             import torch
             from faster_whisper import WhisperModel
 
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            use_cuda = (not force_cpu) and torch.cuda.is_available() and _has_cublas12()
+            device = "cuda" if use_cuda else "cpu"
             compute = "float16" if device == "cuda" else "int8"
             size = secret("WHISPER_MODEL", "small")
             print(f"[voice] Whisper ({size}, {device}) लोड हो रहा है...")
@@ -298,6 +309,32 @@ def extract_line_words(wav_path, text, arr, offset_sec, lang):
             if found:
                 return found
         except Exception as e:  # noqa
+            if "libcublas" in str(e).lower() or "cuda" in str(e).lower():
+                print("[voice] Whisper CUDA लाइब्रेरी नहीं मिली, CPU मोड पर स्विच कर रहा हूँ...")
+                w_cpu = _load_whisper(force_cpu=True)
+                if w_cpu is not None:
+                    try:
+                        segs, _ = w_cpu.transcribe(
+                            arr_16k,
+                            language=lang if lang in ("hi", "en") else None,
+                            initial_prompt=text,
+                            word_timestamps=True,
+                            vad_filter=False,
+                        )
+                        found = []
+                        for seg in segs:
+                            for w in getattr(seg, "words", None) or []:
+                                word = (w.word or "").strip()
+                                if word:
+                                    found.append({
+                                        "word": word,
+                                        "start": round(offset_sec + float(w.start), 3),
+                                        "end": round(offset_sec + float(w.end), 3),
+                                    })
+                        if found:
+                            return found
+                    except Exception:  # noqa
+                        pass
             print(f"[voice] Whisper word alignment फेल हुआ, fallback उपयोग हो रहा है: {e}")
     return align_words_proportional(text, arr, offset_sec)
 
