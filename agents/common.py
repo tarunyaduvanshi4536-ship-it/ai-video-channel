@@ -1,4 +1,4 @@
-"""कॉमन हेल्पर्स: Colab Secrets / environment से चाबियाँ पढ़ना, Drive कतार संभालना और स्टेज चलाना।"""
+"""कॉमन हेल्पर्स: Kaggle Secrets / environment से चाबियाँ पढ़ना, Drive कतार संभालना और स्टेज चलाना।"""
 import json
 import os
 
@@ -6,16 +6,16 @@ MAX_ATTEMPTS = 3
 
 
 def secret(name, default=None):
-    """environment (या उपलब्ध होने पर Google Colab userdata) से चाबी पढ़ता है।"""
+    """पहले environment, फिर Kaggle Secrets (Add-ons -> Secrets) से चाबी पढ़ता है।"""
     v = os.environ.get(name)
     if v:
         return v
     try:
-        from google.colab import userdata
+        from kaggle_secrets import UserSecretsClient
 
-        val = userdata.get(name)
-        if val:
-            return val
+        val = UserSecretsClient().get_secret(name)
+        if val and str(val).strip():
+            return str(val).strip()
     except Exception:  # noqa
         pass
     return default
