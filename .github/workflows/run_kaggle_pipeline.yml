@@ -2,11 +2,6 @@ name: Auto Run Manga Pipeline on Kaggle
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_id:
-        description: "Optional Kaggle Kernel ID (e.g. username/ai-video-channel-manga)"
-        required: false
-        default: ""
   schedule:
     # रोज़ सुबह ~09:15 IST (03:45 UTC) पर Kaggle GPU रन ट्रिगर करता है
     - cron: "45 3 * * *"
@@ -23,12 +18,14 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Kaggle CLI इंस्टॉल करें
-        run: python -m pip install --quiet --upgrade pip kaggle
+      - name: Kaggle CLI और निर्भरताएँ इंस्टॉल करें
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install six "kaggle>=1.8.0"
 
       - name: Kaggle नोटबुक पुश और ट्रिगर करें
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           KAGGLE_USERNAME: ${{ vars.KAGGLE_USERNAME || secrets.KAGGLE_USERNAME }}
-          KAGGLE_KERNEL_ID: ${{ github.event.inputs.kernel_id || vars.KAGGLE_KERNEL_ID }}
+          KAGGLE_KERNEL_ID: ${{ vars.KAGGLE_KERNEL_ID }}
         run: python scripts/trigger_kaggle.py
