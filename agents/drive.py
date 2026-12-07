@@ -5,12 +5,6 @@ import os
 import threading
 import time
 
-import httplib2
-
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
-
 from .common import secret
 
 _local = threading.local()
@@ -19,6 +13,8 @@ _local = threading.local()
 def _retry(fn, tries=3):
     """लंबे इंतज़ार के बाद पुराना कनेक्शन टूट जाता है (BrokenPipe)।
     ऐसे में हर थ्रेड के लिए सर्विस नई बनाकर काम दोबारा करते हैं।"""
+    import httplib2
+
     for i in range(tries):
         try:
             return fn()
@@ -33,6 +29,9 @@ def _retry(fn, tries=3):
 def _service():
     svc = getattr(_local, "svc", None)
     if svc is None:
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+
         raw = secret("DRIVE_TOKEN_JSON")
         if not raw or not raw.strip():
             raise RuntimeError("DRIVE_TOKEN_JSON सीक्रेट खाली है या मिला नहीं")
@@ -69,6 +68,8 @@ def download(name, dest):
     if not fid:
         return False
     def _get():
+        from googleapiclient.http import MediaIoBaseDownload
+
         req = _service().files().get_media(fileId=fid)
         with open(dest, "wb") as f:
             dl = MediaIoBaseDownload(f, req)
@@ -83,6 +84,8 @@ def upload(path, name=None):
     name = name or os.path.basename(path)
     fid = _find(name)
     def _put():
+        from googleapiclient.http import MediaFileUpload
+
         media = MediaFileUpload(path, resumable=True)
         if fid:
             _service().files().update(fileId=fid, media_body=media).execute()

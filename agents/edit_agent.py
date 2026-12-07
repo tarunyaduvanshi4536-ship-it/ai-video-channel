@@ -7,6 +7,7 @@ import subprocess
 import zipfile
 
 from . import drive
+from .common import cleanup_memory
 
 FPS = 24
 
@@ -123,6 +124,7 @@ def _render_panel_clip(panel_img, duration, out_mp4, width, height):
             "-loop", "1", "-t", f"{dur:.3f}", "-i", panel_img,
             "-filter_complex", vf,
             "-r", str(FPS),
+            "-threads", "2",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             out_mp4,
         ],
@@ -189,6 +191,15 @@ def _run_manga_edit(task, data):
             ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent_mp4],
             check=True,
         )
+        for p in clip_parts:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        try:
+            os.remove(lst)
+        except OSError:
+            pass
 
         ass_path = f"{tid}_{lang}_subs.ass"
         build_word_ass(words, ass_path, width=width, height=height, lang=lang)
@@ -203,16 +214,22 @@ def _run_manga_edit(task, data):
                 "-vf", f"ass={ass_escaped}",
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-shortest",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-threads", "2",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k",
                 out_mp4,
             ],
             check=True,
         )
+        try:
+            os.remove(silent_mp4)
+        except OSError:
+            pass
         if task.get("use_drive_media", False):
             drive.upload(out_mp4)
         rendered_videos[lang] = out_mp4
-        print(f"[edit] भाषा '{lang}' का फ़ाइनल वीडियो तैयार -> {out_mp4}")
+        print(f"[edit] भाषा '{lang}' का फ़ाइनल वीडियो तैयार -> {out_mp4}", flush=True)
+        cleanup_memory()
 
     if task.get("youtube_upload", True):
         uploaded = youtube_agent.upload_manga_videos(task, data, rendered_videos)

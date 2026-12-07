@@ -9,7 +9,7 @@ import re
 import numpy as np
 
 from . import drive
-from .common import secret
+from .common import cleanup_memory, secret
 
 MODEL_ID = os.environ.get("OMNIVOICE_MODEL", "k2-fsa/OmniVoice")
 SAMPLE_RATE = 24000
@@ -76,6 +76,15 @@ def _sanitize_instruct(raw, gender="male", emotion=None):
 _model = None
 _whisper = None
 _ref_cache = {}
+
+
+def unload():
+    """OmniVoice व Whisper मॉडल्स को RAM/GPU से अनलोड करता है ताकि अगले स्टेप में OOM न हो।"""
+    global _model, _whisper
+    _model = None
+    _whisper = None
+    _ref_cache.clear()
+    cleanup_memory()
 
 
 def _load():
@@ -463,10 +472,15 @@ def _run_manga_voice(task, data):
 
                 words = extract_line_words(line_wav, text, arr, global_offset, lang)
                 all_words.extend(words)
+                try:
+                    os.remove(line_wav)
+                except OSError:
+                    pass
 
                 panel_audio_parts.append(arr)
                 panel_audio_parts.append(line_pause)
                 global_offset += (len(arr) + len(line_pause)) / SAMPLE_RATE
+                del arr, words
 
             if not panel_audio_parts:
                 panel_audio_parts.append(np.zeros(int(1.5 * SAMPLE_RATE), dtype=np.float32))
@@ -489,16 +503,20 @@ def _run_manga_voice(task, data):
                 "audio": panel_wav,
             })
             full_voice_parts.append(panel_arr)
+            del panel_audio_parts, panel_arr
             print(f"[voice] {lang}: पैनल {s_idx + 1}/{len(scenes)} पूरा", flush=True)
 
         full_voice = np.concatenate(full_voice_parts) if full_voice_parts else np.zeros(SAMPLE_RATE, dtype=np.float32)
+        del full_voice_parts
         top_mood = max(bgm_mood_counts, key=bgm_mood_counts.get) if bgm_mood_counts else "calm"
         bgm_path = _resolve_optional_drive_audio(
             [f"bgm_{top_mood}.mp3", f"bgm_{top_mood}.wav", "bgm_default.mp3", "bgm_default.wav", "bgm.mp3"]
         )
         mixed = mix_multilayer_audio(full_voice, sfx_events=sfx_events, bgm_path=bgm_path)
+        del full_voice
         full_wav = f"{tid}_{lang}_full.wav"
         sf.write(full_wav, mixed, SAMPLE_RATE)
+        del mixed
 
         timeline_path = f"{tid}_{lang}_timeline.json"
         with open(timeline_path, "w", encoding="utf-8") as f:
@@ -506,7 +524,8 @@ def _run_manga_voice(task, data):
         if task.get("use_drive_media", False):
             drive.upload(full_wav)
             drive.upload(timeline_path)
-        print(f"[voice] भाषा '{lang}' तैयार -> {full_wav} ({len(all_words)} words)")
+        print(f"[voice] भाषा '{lang}' तैयार -> {full_wav} ({len(all_words)} words)", flush=True)
+        cleanup_memory()
 
 
 def _ref():
@@ -529,19 +548,22 @@ def run(task):
         drive.download(script_path, script_path)
     data = json.load(open(script_path, encoding="utf-8"))
 
-    if data.get("type") == "manga" or "scripts" in data:
-        _run_manga_voice(task, data)
-        return
+    try:
+        if data.get("type") == "manga" or "scripts" in data:
+            _run_manga_voice(task, data)
+            return
 
-    scenes = data["scenes"]
-    model = _load()
-    ref_audio, ref_text = _ref()
-    profile = {"instruct": INSTRUCT, "ref_audio": ref_audio, "ref_text": ref_text}
-    for i, sc in enumerate(scenes):
-        out = f"{tid}_scene{i:02d}.wav"
-        if os.path.exists(out) or drive.download(out, out):
-            continue
-        arr = _synthesize_line(model, sc["narration"], profile)
-        sf.write(out, arr, SAMPLE_RATE)
-        print(f"[voice] सीन {i} बना -> {out}")
-        drive.upload(out)
+        scenes = data["scenes"]
+        model = _load()
+        ref_audio, ref_text = _ref()
+        profile = {"instruct": INSTRUCT, "ref_audio": ref_audio, "ref_text": ref_text}
+        for i, sc in enumerate(scenes):
+            out = f"{tid}_scene{i:02d}.wav"
+            if os.path.exists(out) or drive.download(out, out):
+                continue
+            arr = _synthesize_line(model, sc["narration"], profile)
+            sf.write(out, arr, SAMPLE_RATE)
+            print(f"[voice] सीन {i} बना -> {out}")
+            drive.upload(out)
+    finally:
+        unload()

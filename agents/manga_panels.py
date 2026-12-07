@@ -1,6 +1,7 @@
 """स्मार्ट मंगा पैनल डिटेक्टर और क्रॉपर:
 CBZ/ZIP/PDF/इमेज से पेज निकालकर सही पैनल क्रम (RTL/LTR/Webtoon) में पैनल काटता है,
 ताकि किसी कैरेक्टर का सिर या सीन बीच से आधा न कटे।"""
+import gc
 import os
 import re
 import zipfile
@@ -284,17 +285,34 @@ def sort_panels(boxes, reading_order="rtl"):
     return ordered
 
 
-def detect_panels(image_path, reading_order="rtl", pad_ratio=0.015):
+def _should_use_cv2():
+    pref = os.environ.get("USE_CV2_PANELS", "auto").strip().lower()
+    if pref in ("1", "true", "yes"):
+        return True
+    if pref in ("0", "false", "no") or os.path.exists("/kaggle"):
+        return False
+    return True
+
+
+def detect_panels(image_path, reading_order="rtl", pad_ratio=0.015, max_dim=2200):
     """पेज से बिना सिर/सीन काटे साफ़ पैनल बॉक्स निकालता है।"""
-    img = Image.open(image_path).convert("RGB")
+    with Image.open(image_path) as raw_img:
+        img = raw_img.convert("RGB")
+    if max(img.size) > max_dim:
+        img.thumbnail((max_dim, max_dim), Image.LANCZOS)
     w, h = img.size
     gray = np.asarray(img.convert("L"))
 
-    try:
-        import cv2  # noqa: F401
-        boxes = _detect_with_cv2(gray)
-    except ImportError:
+    boxes = None
+    if _should_use_cv2():
+        try:
+            import cv2  # noqa: F401
+            boxes = _detect_with_cv2(gray)
+        except ImportError:
+            boxes = None
+    if boxes is None:
         boxes = _detect_with_numpy(gray)
+    del gray
 
     # अगर कोई साफ़ विभाजन नहीं मिला या एक ही बड़ा स्प्लैश पेज है, तो पूरा पेज सुरक्षित रखें
     if not boxes or (len(boxes) == 1 and _box_area(boxes[0]) >= 0.80 * w * h):
@@ -328,18 +346,23 @@ def extract_manga_panels(source_path, out_dir, reading_order="rtl"):
     idx = 0
     for p_idx, page_path in enumerate(pages):
         img, boxes = detect_panels(page_path, reading_order=reading_order)
-        for sub_idx, box in enumerate(boxes):
-            crop = img.crop(box)
-            out_path = os.path.join(out_dir, f"panel_{idx:04d}.png")
-            crop.save(out_path, format="PNG")
-            panels.append({
-                "index": idx,
-                "page": p_idx,
-                "panel_on_page": sub_idx,
-                "bbox": list(box),
-                "width": crop.width,
-                "height": crop.height,
-                "path": out_path,
-            })
-            idx += 1
+        try:
+            for sub_idx, box in enumerate(boxes):
+                with img.crop(box) as crop:
+                    out_path = os.path.join(out_dir, f"panel_{idx:04d}.png")
+                    crop.save(out_path, format="PNG", compress_level=1)
+                    panels.append({
+                        "index": idx,
+                        "page": p_idx,
+                        "panel_on_page": sub_idx,
+                        "bbox": list(box),
+                        "width": crop.width,
+                        "height": crop.height,
+                        "path": out_path,
+                    })
+                    idx += 1
+        finally:
+            img.close()
+        if p_idx % 15 == 14:
+            gc.collect()
     return panels

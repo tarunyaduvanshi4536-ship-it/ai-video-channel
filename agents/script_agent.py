@@ -11,7 +11,7 @@ import zipfile
 import requests
 
 from . import drive, manga_panels
-from .common import secret
+from .common import cleanup_memory, secret
 
 # पहले GEMINI_MODEL (अगर सेट हो), फिर लाइव API से मिले सक्रिय मॉडल + यह फ़ॉलबैक सूची।
 GEMINI_CANDIDATES = [
@@ -476,9 +476,21 @@ def _run_manga(task):
         print(f"[script] पहले से बनी {script_out} और पैनल्स मिले, स्क्रिप्ट दोबारा नहीं बनाऊँगा")
         return
 
-    panels = _prepare_manga_panels(task)
+    manifest_path = f"{tid}_panels.json"
+    if (
+        not task.get("force_recrop")
+        and os.path.exists(manifest_path)
+        and os.path.isdir(panels_dir)
+        and any(f.endswith(".png") for f in os.listdir(panels_dir))
+    ):
+        with open(manifest_path, encoding="utf-8") as mf:
+            panels = json.load(mf)
+        print(f"[script] पहले से कटे {len(panels)} पैनल मिले, दोबारा क्रॉप नहीं करूँगा", flush=True)
+    else:
+        panels = _prepare_manga_panels(task)
+    cleanup_memory()
     languages = task.get("languages") or ["hi", "en"]
-    batch_size = int(task.get("panel_batch_size", 6))
+    batch_size = int(task.get("panel_batch_size", 5))
 
     partial_path = f"{tid}_script_partial.json"
     if os.path.exists(partial_path):
@@ -509,6 +521,7 @@ def _run_manga(task):
         chunk = panels[start:start + batch_size]
         panel_indexes = [p["index"] for p in chunk]
         image_paths = [p["path"] for p in chunk]
+        print(f"[script] बैच {start + 1}-{start + len(chunk)}/{len(panels)} लिख रहा हूँ...", flush=True)
         prompt = MANGA_PROMPT.format(
             panel_indexes=json.dumps(panel_indexes),
             idea=task.get("idea") or task.get("manga_file") or "Manga Chapter",
@@ -552,6 +565,7 @@ def _run_manga(task):
         json.dump(payload, f, ensure_ascii=False, indent=2)
     if task.get("use_drive_media", False):
         drive.upload(path)
+    cleanup_memory()
 
 
 def run(task):

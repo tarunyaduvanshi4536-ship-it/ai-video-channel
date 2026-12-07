@@ -3,10 +3,6 @@
 import json
 import os
 
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
-
 from . import drive
 from .common import secret
 
@@ -17,6 +13,9 @@ LANG_LABELS = {
 
 
 def _youtube_service():
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
     raw = (secret("YOUTUBE_TOKEN_JSON") or "").strip()
     if not raw and drive.download("youtube_token.json", "youtube_token.json"):
         raw = open("youtube_token.json", encoding="utf-8").read().strip()
@@ -41,6 +40,8 @@ def _youtube_service():
 
 def upload_video(svc, video_path, title, description, tags, lang="hi", privacy="private"):
     """YouTube पर Resumable Upload से एक वीडियो डालता है और Video ID लौटाता है।"""
+    from googleapiclient.http import MediaFileUpload
+
     body = {
         "snippet": {
             "title": (title or "Manga Explainer")[:100],

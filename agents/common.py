@@ -44,8 +44,25 @@ def count(q, *statuses):
     return len([t for t in q["tasks"] if t["status"] in statuses])
 
 
+def cleanup_memory():
+    """RAM और CUDA GPU मेमोरी साफ़ करता है ताकि Kaggle/Colab में OOM क्रैश न हो।"""
+    import gc
+    import sys
+
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None:
+        try:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:  # noqa
+            pass
+
+
 def run_stage(q, from_status, to_status, fn, predicate=None):
     """from_status वाले हर टास्क पर fn चलाता है और हर टास्क के बाद कतार Drive पर सेव करता है।"""
+    import traceback
+
     for t in q["tasks"]:
         if t["status"] != from_status:
             continue
@@ -55,11 +72,13 @@ def run_stage(q, from_status, to_status, fn, predicate=None):
             fn(t)
             t["status"] = to_status
             t.pop("error", None)
-            print("OK", t["id"], "->", to_status)
+            print("OK", t["id"], "->", to_status, flush=True)
         except Exception as e:  # noqa
+            traceback.print_exc()
             t["attempts"] = t.get("attempts", 0) + 1
             t["error"] = str(e)[:300]
             if t["attempts"] >= MAX_ATTEMPTS:
                 t["status"] = "failed"
-            print("FAIL", t["id"], e)
+            print("FAIL", t["id"], e, flush=True)
+        cleanup_memory()
         save_queue(q)
