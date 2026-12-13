@@ -104,13 +104,17 @@ def _video_dimensions(fmt):
     return 1920, 1080
 
 
-def _render_panel_clip(panel_img, duration, out_mp4, width, height):
+def _render_panel_clip(panel_img, duration, out_mp4, width, height, reserve_subtitle_space=False):
     """पैनल को बिना सिर या किनारा काटे (blur background + safe box) शांत वीडियो क्लिप बनाता है।"""
     dur = max(0.4, float(duration))
-    sub_pad = 160 if height >= width else 220
+    if reserve_subtitle_space:
+        sub_pad = 160 if height >= width else 220
+        y_shift = -45 if height >= width else -60
+    else:
+        sub_pad = 48
+        y_shift = 0
     fg_w = width - 48
     fg_h = height - sub_pad
-    y_shift = -45 if height >= width else -60
 
     vf = (
         f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
@@ -153,6 +157,7 @@ def _run_manga_edit(task, data):
     panels_dir = _unpack_panels(tid)
     width, height = _video_dimensions(task.get("format") or data.get("format", "long"))
     languages = data.get("languages") or ["hi"]
+    use_subtitles = bool(task.get("subtitles", data.get("subtitles", False)))
     rendered_videos = {}
 
     for lang in languages:
@@ -175,7 +180,14 @@ def _run_manga_edit(task, data):
                 continue
             print(f"[edit] {lang}: पैनल {idx}/{len(panel_entries)} वीडियो क्लिप रेंडर हो रहा है...", flush=True)
             part_mp4 = f"{tid}_{lang}_part{p_idx:04d}.mp4"
-            _render_panel_clip(panel_img, entry["duration"], part_mp4, width, height)
+            _render_panel_clip(
+                panel_img,
+                entry["duration"],
+                part_mp4,
+                width,
+                height,
+                reserve_subtitle_space=use_subtitles,
+            )
             clip_parts.append(part_mp4)
 
         if not clip_parts:
@@ -201,26 +213,40 @@ def _run_manga_edit(task, data):
         except OSError:
             pass
 
-        ass_path = f"{tid}_{lang}_subs.ass"
-        build_word_ass(words, ass_path, width=width, height=height, lang=lang)
-
         out_mp4 = f"{tid}_{lang}_final.mp4"
-        ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
-        subprocess.run(
-            [
-                "ffmpeg", "-y",
-                "-i", silent_mp4,
-                "-i", full_wav,
-                "-vf", f"ass={ass_escaped}",
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-shortest",
-                "-threads", "2",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k",
-                out_mp4,
-            ],
-            check=True,
-        )
+        if use_subtitles:
+            ass_path = f"{tid}_{lang}_subs.ass"
+            build_word_ass(words, ass_path, width=width, height=height, lang=lang)
+            ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-i", silent_mp4,
+                    "-i", full_wav,
+                    "-vf", f"ass={ass_escaped}",
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-shortest",
+                    "-threads", "2",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k",
+                    out_mp4,
+                ],
+                check=True,
+            )
+        else:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-i", silent_mp4,
+                    "-i", full_wav,
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-shortest",
+                    "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "192k",
+                    out_mp4,
+                ],
+                check=True,
+            )
         try:
             os.remove(silent_mp4)
         except OSError:

@@ -102,10 +102,11 @@ Return ONLY valid JSON with this exact schema:
 Rules:
 1. Include ONLY the language keys listed in {languages_json} inside "meta" and "scripts".
 2. Cover every panel_index in {panel_indexes} in order.
-3. Always include NARRATOR lines where needed to explain visual action, setting, or silent panels so a listener understands the whole story.
-4. Give every speaking character a consistent UPPERCASE name (e.g. HERO, SATORU, NARRATOR) and realistic conversational dialogue (no robotic translation).
-5. In "hi", write natural conversational Hindi in Devanagari script (common English terms like 'सिस्टम', 'मॉन्स्टर' can be written naturally in Devanagari).
-6. Keep each line concise (under 25 words) so subtitles sync cleanly word-by-word."""
+3. If prev_summary is "Beginning of the chapter." and the first panel is in this batch, start the first NARRATOR line with a simple, clear opening intro introducing the manga title/chapter we are starting and setting up how the story begins.
+4. Always include vivid, engaging storytelling NARRATOR lines where needed to explain visual action, mood, or silent panels like a great YouTube story recap (avoid dry robotic descriptions).
+5. Give every speaking character a consistent UPPERCASE name (e.g. HERO, RICARDT, NARRATOR) and natural conversational dialogue matching the speech bubbles.
+6. In "hi", write natural conversational Hindi in Devanagari script.
+7. Keep each line clear and well-paced (around 10-25 words) for clean audio delivery."""
 
 
 def is_manga_task(task):
@@ -489,7 +490,7 @@ def _run_manga(task):
     else:
         panels = _prepare_manga_panels(task)
     cleanup_memory()
-    languages = task.get("languages") or ["hi", "en"]
+    languages = task.get("languages") or ["hi"]
     batch_size = int(task.get("panel_batch_size", 5))
 
     partial_path = f"{tid}_script_partial.json"

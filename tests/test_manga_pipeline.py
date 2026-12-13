@@ -177,6 +177,131 @@ class MangaPipelineTests(unittest.TestCase):
             self.assertTrue(pushed_metas[0]["enable_gpu"])
             self.assertTrue(pushed_metas[0]["enable_internet"])
 
+    def test_hindi_only_and_no_subtitles_defaults(self):
+        with mock.patch.dict(os.environ, {"DEFAULT_LANGUAGES": ""}, clear=False):
+            self.assertEqual(manga_watcher._default_languages(), ["hi"])
+
+        with mock.patch("agents.manga_watcher._today_str", return_value="2099-01-01"), \
+             mock.patch("agents.manga_watcher.load_history", return_value={"series": {}, "last_checked": "2099-01-01"}), \
+             mock.patch("agents.manga_watcher.save_history"), \
+             mock.patch("agents.manga_watcher.list_drive_manga_files", return_value=["warrior_ch01.cbz"]):
+            updated_q, changed = manga_watcher.sync_and_queue_next({"tasks": []})
+            self.assertTrue(changed)
+            t = updated_q["tasks"][0]
+            self.assertEqual(t["languages"], ["hi"])
+            self.assertFalse(t.get("subtitles", False))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                panels_dir = os.path.join(tmp, "t_hi_panels")
+                os.makedirs(panels_dir, exist_ok=True)
+                img_path = os.path.join(panels_dir, "panel_0000.png")
+                Image.new("RGB", (64, 64), "black").save(img_path)
+                with open("t_hi_hi_full.wav", "wb") as f:
+                    f.write(b"RIFF")
+                with open("t_hi_hi_timeline.json", "w", encoding="utf-8") as f:
+                    json.dump({"panels": [{"panel_index": 0, "duration": 1.0}], "words": []}, f)
+                data = {"id": "t_hi", "type": "manga", "format": "long", "scripts": {"hi": [{"panel_index": 0}]}}
+
+                def _fake_render(panel_img, dur, out_mp4, w, h, reserve_subtitle_space=False):
+                    self.assertFalse(reserve_subtitle_space)
+                    with open(out_mp4, "wb") as f:
+                        f.write(b"MP4")
+
+                with mock.patch("agents.edit_agent.drive.download", return_value=False), \
+                     mock.patch("agents.edit_agent.drive.upload") as mock_up, \
+                     mock.patch("agents.edit_agent._unpack_panels", return_value=panels_dir), \
+                     mock.patch("agents.edit_agent._render_panel_clip", side_effect=_fake_render), \
+                     mock.patch("agents.edit_agent.build_word_ass") as mock_ass, \
+                     mock.patch("agents.edit_agent.subprocess.run") as mock_sub:
+                    edit_agent._run_manga_edit(
+                        {
+                            "id": "t_hi",
+                            "type": "manga",
+                            "format": "long",
+                            "subtitles": False,
+                            "use_drive_media": True,
+                            "youtube_upload": False,
+                        },
+                        data,
+                    )
+                    mock_ass.assert_not_called()
+                    # कम से कम एक ffmpeg call में बिना री-एनकोड के '-c:v copy' उपयोग होना चाहिए
+                    cmds = [" ".join(map(str, c.args[0])) for c in mock_sub.call_args_list if c.args]
+                    self.assertTrue(any("-c:v copy" in cmd for cmd in cmds))
+                    mock_up.assert_called_once_with("t_hi_hi_final.mp4")
+            finally:
+                os.chdir(cwd)
+
+    def test_voice_previews_and_lock_approved_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                panels_dir = os.path.join(tmp, "m1_panels")
+                os.makedirs(panels_dir, exist_ok=True)
+                panel0 = os.path.join(panels_dir, "panel_0000.png")
+                Image.new("RGB", (64, 64), "white").save(panel0)
+
+                fake_model = mock.Mock()
+                fake_model.generate.return_value = np.ones(voice_agent.SAMPLE_RATE // 2, dtype=np.float32) * 0.25
+                data = {
+                    "id": "m1",
+                    "type": "manga",
+                    "languages": ["hi"],
+                    "characters": [{"name": "HERO", "gender": "male", "instruct": "male, calm"}],
+                    "scripts": {
+                        "hi": [
+                            {
+                                "panel_index": 0,
+                                "lines": [{"speaker": "NARRATOR", "text": "आज कहानी शुरू होती है।", "emotion": "calm"}],
+                            }
+                        ]
+                    },
+                }
+
+                with mock.patch("agents.voice_agent._load", return_value=fake_model), \
+                     mock.patch("agents.voice_agent.unload"), \
+                     mock.patch("agents.voice_agent.drive.download", return_value=False), \
+                     mock.patch("agents.voice_agent.drive.upload") as mock_up:
+                    previews = voice_agent.build_voice_previews({"id": "m1", "idea": "The Warrior's Ballad"}, data=data)
+
+                self.assertEqual([p["speaker"] for p in previews], ["NARRATOR", "HERO"])
+                self.assertEqual(previews[0]["photo"], os.path.join("m1_panels", "panel_0000.png"))
+                self.assertTrue(os.path.exists(previews[0]["wav"]))
+                self.assertIn("HERO", previews[1]["sample_text"].upper())
+                self.assertTrue(os.path.exists("m1_voice_previews.json"))
+
+                # चुनी गई आवाज़ को स्थायी Drive पर लॉक करें
+                with mock.patch("agents.voice_agent.drive.download", return_value=False), \
+                     mock.patch("agents.voice_agent.drive.upload") as mock_lock_up:
+                    ref_name = voice_agent.lock_approved_voice("HERO", previews[1]["wav"], ref_text="मैं तैयार हूँ।")
+
+                self.assertEqual(ref_name, "voice_hero.wav")
+                self.assertTrue(os.path.exists("voice_hero.wav"))
+                self.assertTrue(os.path.exists("voice_hero.txt"))
+                uploaded = [c.args[0] for c in mock_lock_up.call_args_list]
+                self.assertIn("voice_hero.wav", uploaded)
+                self.assertIn("voice_hero.txt", uploaded)
+                self.assertIn("characters.json", uploaded)
+            finally:
+                os.chdir(cwd)
+
+    def test_colab_notebook_json_valid_and_hindi_preview_flow(self):
+        nb_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "colab_manga_runner.ipynb")
+        with open(nb_path, encoding="utf-8") as f:
+            nb = json.load(f)
+        self.assertGreaterEqual(len(nb["cells"]), 5)
+        joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+        self.assertIn("DEFAULT_LANGUAGES", joined)
+        self.assertIn("USE_CV2_PANELS", joined)
+        self.assertIn("build_voice_previews", joined)
+        self.assertIn("lock_approved_voice", joined)
+        self.assertIn("cleanup_memory", joined)
+        self.assertNotIn("opencv-python-headless", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

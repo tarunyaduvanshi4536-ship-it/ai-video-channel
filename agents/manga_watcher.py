@@ -252,6 +252,12 @@ def check_mangadex_new_chapters(hist):
     return updates
 
 
+def _default_languages():
+    raw = (secret("DEFAULT_LANGUAGES", "hi") or "hi").strip()
+    langs = [x.strip() for x in raw.split(",") if x.strip()]
+    return langs or ["hi"]
+
+
 def _build_mangadex_task(skey, entry, ch, restarted=False):
     ch_label = ch["chapter_str"].replace(".", "_")
     tid = f"{skey}_ch{ch_label}"
@@ -266,8 +272,9 @@ def _build_mangadex_task(skey, entry, ch, restarted=False):
         "mangadex_chapter_id": ch["chapter_id"],
         "chapter_num": ch["chapter_num"],
         "idea": f"{title} Chapter {ch['chapter_str']}{ch_title}",
-        "languages": ["hi", "en"],
+        "languages": _default_languages(),
         "format": "long",
+        "subtitles": False,
         "reading_order": entry.get("reading_order", "rtl"),
         "use_drive_media": False,
         "youtube_upload": True,
@@ -368,8 +375,9 @@ def sync_and_queue_next(q):
                 "series_id": skey,
                 "manga_file": fname,
                 "idea": f"{skey.replace('_', ' ').title()} - {fname}",
-                "languages": ["hi", "en"],
+                "languages": _default_languages(),
                 "format": "long",
+                "subtitles": False,
                 "reading_order": "rtl",
                 "use_drive_media": False,
                 "youtube_upload": True,

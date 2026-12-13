@@ -412,6 +412,127 @@ def mix_multilayer_audio(voice_arr, sfx_events=None, bgm_path=None):
     return out
 
 
+def build_voice_previews(task, data=None, lang=None, out_dir=None):
+    """फ़ाइनल रेंडर से पहले NARRATOR और हर कैरेक्टर की 1 सैंपल ऑडियो + पैनल फ़ोटो बनाता है।"""
+    import soundfile as sf
+
+    tid = task["id"]
+    if data is None:
+        script_path = f"{tid}_script.json"
+        if not os.path.exists(script_path):
+            drive.download(script_path, script_path)
+        with open(script_path, encoding="utf-8") as f:
+            data = json.load(f)
+
+    lang = lang or (data.get("languages") or ["hi"])[0]
+    scenes = data.get("scripts", {}).get(lang) or []
+    reg = _load_characters_registry()
+    if _ensure_character_profiles(reg, data.get("characters")):
+        _save_characters_registry(reg)
+
+    first_line_by_speaker = {}
+    first_panel_by_speaker = {}
+    for s_idx, scene in enumerate(scenes):
+        p_idx = int(scene.get("panel_index", s_idx))
+        for line in scene.get("lines") or []:
+            spk = (line.get("speaker") or "NARRATOR").strip().upper()
+            txt = (line.get("text") or "").strip()
+            if txt and spk not in first_line_by_speaker:
+                first_line_by_speaker[spk] = (txt, line.get("emotion"))
+                first_panel_by_speaker[spk] = p_idx
+
+    ordered_speakers = ["NARRATOR"] + [
+        (c.get("name") or "").strip().upper()
+        for c in (data.get("characters") or [])
+        if (c.get("name") or "").strip().upper() not in ("", "NARRATOR")
+    ]
+    for spk in first_line_by_speaker:
+        if spk not in ordered_speakers:
+            ordered_speakers.append(spk)
+
+    preview_dir = out_dir or f"{tid}_voice_previews"
+    os.makedirs(preview_dir, exist_ok=True)
+    panels_dir = f"{tid}_panels"
+    model = _load()
+
+    previews = []
+    try:
+        for spk in ordered_speakers:
+            profile = reg.get(spk) or reg["NARRATOR"]
+            if lang == "hi":
+                fallback_line = (
+                    f"नमस्ते! आज हम {task.get('idea') or 'इस मंगा'} की कहानी शुरू कर रहे हैं।"
+                    if spk == "NARRATOR"
+                    else f"मेरा नाम {spk.title()} है, और आज से हमारी कहानी शुरू होती है।"
+                )
+            else:
+                fallback_line = f"Welcome! Let's begin {task.get('idea') or 'this story'} as {spk.title()}."
+            sample_text, emotion = first_line_by_speaker.get(spk, (fallback_line, "calm"))
+            slug = re.sub(r"[^a-z0-9_]+", "_", spk.lower()).strip("_") or "char"
+            wav_path = os.path.join(preview_dir, f"preview_{slug}.wav")
+            arr = _synthesize_line(model, sample_text, profile, emotion=emotion)
+            sf.write(wav_path, arr, SAMPLE_RATE)
+
+            p_idx = first_panel_by_speaker.get(spk, 0)
+            photo_path = os.path.join(panels_dir, f"panel_{p_idx:04d}.png")
+            if not os.path.exists(photo_path):
+                photo_path = None
+
+            previews.append({
+                "speaker": spk,
+                "gender": profile.get("gender", "male"),
+                "instruct": profile.get("instruct", ""),
+                "sample_text": sample_text,
+                "wav": wav_path,
+                "photo": photo_path,
+                "ref_audio": profile.get("ref_audio"),
+                "ref_text": profile.get("ref_text"),
+            })
+            print(f"[preview] {spk} तैयार -> {wav_path}", flush=True)
+    finally:
+        unload()
+
+    manifest_path = f"{tid}_voice_previews.json"
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(previews, f, ensure_ascii=False, indent=2)
+    return previews
+
+
+def lock_approved_voice(speaker_name, wav_path, ref_text=None):
+    """यूज़र द्वारा चुनी गई आवाज़ को उसके कैरेक्टर नाम से Google Drive पर स्थायी लॉक करता है।"""
+    import shutil
+
+    spk = (speaker_name or "NARRATOR").strip().upper()
+    slug = re.sub(r"[^a-z0-9_]+", "_", spk.lower()).strip("_") or "char"
+    reg = _load_characters_registry()
+    profile = reg.setdefault(
+        spk,
+        {
+            "gender": "male",
+            "instruct": "male, young adult, moderate pitch",
+            "ref_audio": "narrator_ref.wav" if spk == "NARRATOR" else f"voice_{slug}.wav",
+            "ref_text": "narrator_ref.txt" if spk == "NARRATOR" else f"voice_{slug}.txt",
+        },
+    )
+    ref_audio_name = profile["ref_audio"]
+    shutil.copy2(wav_path, ref_audio_name)
+    drive.upload(ref_audio_name)
+
+    if ref_text is not None and str(ref_text).strip():
+        ref_txt_name = profile.get("ref_text") or (
+            "narrator_ref.txt" if spk == "NARRATOR" else f"voice_{slug}.txt"
+        )
+        profile["ref_text"] = ref_txt_name
+        with open(ref_txt_name, "w", encoding="utf-8") as f:
+            f.write(str(ref_text).strip())
+        drive.upload(ref_txt_name)
+
+    _save_characters_registry(reg)
+    _ref_cache.clear()
+    print(f"[voice] {spk} की आवाज़ Drive पर स्थायी सेव हुई -> {ref_audio_name}", flush=True)
+    return ref_audio_name
+
+
 def _resolve_optional_drive_audio(candidates):
     for name in candidates:
         if drive.download(name, name):
